@@ -9,7 +9,7 @@ Works with native Vulkan games and with DirectX 9 to 12 games running under Prot
 > for the menu, **Delete** to toggle effects (a small note at the top says which way).
 > See [Roadmap](#roadmap).
 
-![PupShade menu over a game](docs/screenshots/menu.png)
+![PupShade menu over Dying Light: the Effects tab with Horror on](docs/screenshots/menu.jpg)
 
 ## Requirements
 
