@@ -22,6 +22,9 @@ struct ShaderRoots {
   std::vector<std::filesystem::path> textures;
 };
 
+/// $XDG_DATA_HOME/pupshade (~/.local/share/pupshade); empty if neither it nor HOME is set.
+std::filesystem::path data_dir();
+
 /// The default roots for a game running in `game_dir` (its working directory).
 ShaderRoots default_roots(const std::filesystem::path& game_dir);
 

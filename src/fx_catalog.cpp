@@ -18,17 +18,6 @@ std::string lower(std::string text) {
   return text;
 }
 
-std::filesystem::path data_dir() {
-  // Only absolute XDG paths count (XDG Base Directory spec).
-  if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg != nullptr && xdg[0] == '/') {
-    return std::filesystem::path(xdg) / "pupshade";
-  }
-  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] == '/') {
-    return std::filesystem::path(home) / ".local" / "share" / "pupshade";
-  }
-  return {};
-}
-
 /// Collects every directory under `root` (itself first) and, when `files` is
 /// given, the .fx files with names relative to `root`.
 void walk(const std::filesystem::path& root, std::vector<std::filesystem::path>& dirs,
@@ -71,6 +60,17 @@ void walk(const std::filesystem::path& root, std::vector<std::filesystem::path>&
 }
 
 }  // namespace
+
+std::filesystem::path data_dir() {
+  // Only absolute XDG paths count (XDG Base Directory spec).
+  if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg != nullptr && xdg[0] == '/') {
+    return std::filesystem::path(xdg) / "pupshade";
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] == '/') {
+    return std::filesystem::path(home) / ".local" / "share" / "pupshade";
+  }
+  return {};
+}
 
 ShaderRoots default_roots(const std::filesystem::path& game_dir) {
   ShaderRoots roots;

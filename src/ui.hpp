@@ -11,6 +11,7 @@
 #include "gpu_timer.hpp"
 #include "imgui.h"
 #include "settings.hpp"
+#include "shader_maker.hpp"
 
 /// PupShade's menu: design tokens, custom widgets and the menu layout.
 /// Look: frosted dark glass, macOS-style title bar, soft pink accent, paws.
@@ -79,7 +80,7 @@ void set_palette(Theme& theme, std::string_view name);
 enum class Hotkey : uint8_t { None, Menu, Effects };
 
 /// Sidebar sections.
-enum class Tab : uint8_t { Effects, Presets, Controls, Settings };
+enum class Tab : uint8_t { Effects, Create, Presets, Controls, Settings };
 
 /// Everything the menu shows or edits.
 /// The desktop's own arrow cursor, uploaded as a texture. Without one the
@@ -131,6 +132,18 @@ struct MenuModel {
   std::optional<std::string> load_preset;  // requests for the owner
   std::optional<std::string> save_preset;
   bool rescan_requested = false;
+
+  // Shader maker (Create tab). The owner saves and reloads on the flags.
+  maker::Recipe recipe;                     // the shader being made; empty name: none open
+  std::vector<std::string> made;            // made shaders on disk, for Open
+  std::array<char, 41> maker_name{};        // the New shader name field
+  int maker_expanded = -1;                  // block row showing its settings
+  bool maker_structure_changed = false;     // blocks added, removed, moved or switched: recompile
+  bool maker_values_changed = false;        // only values moved: no recompile needed
+  std::optional<std::string> maker_create;  // requests for the owner
+  std::optional<std::string> maker_open;
+  bool maker_close = false;
+  std::string maker_notice;
 
   // Menu state that lives across frames.
   Tab tab = Tab::Effects;

@@ -313,6 +313,8 @@ std::string write_fx(const FxSettings& fx) {
   return out;
 }
 
+}  // namespace
+
 /// Writes `text` to `path` atomically (temporary file, then rename), creating the
 /// directory if needed. A symlinked file is updated where it points.
 std::string write_atomic(const std::filesystem::path& path, const std::string& text) {
@@ -390,8 +392,6 @@ std::string read_small_file(const std::filesystem::path& path, std::string& text
   ::close(fd);
   return error;
 }
-
-}  // namespace
 
 Parsed parse(std::string_view text, const Settings& base) {
   Parsed parsed{base, {}, {}};

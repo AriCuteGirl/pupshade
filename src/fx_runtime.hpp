@@ -126,6 +126,8 @@ struct ChainRequest {
   std::vector<File> files;
   CompileOptions options;
   std::vector<std::filesystem::path> texture_dirs;
+  /// Files to compile again even if already loaded (their contents changed).
+  std::vector<std::string> rebuild;
 };
 
 /// One loaded effect file.

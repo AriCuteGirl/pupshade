@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 
+#include <algorithm>
 #include <format>
 #include <tuple>
 
@@ -343,6 +344,19 @@ GpuTimings Runtime::timings() const {
 void Runtime::publish_timings(GpuTimings timings) {
   std::lock_guard lock(mutex_);
   timings_ = std::move(timings);
+}
+
+void Runtime::request_fx_reload(std::string file) {
+  std::lock_guard lock(mutex_);
+  if (std::find(fx_reloads_.begin(), fx_reloads_.end(), file) == fx_reloads_.end()) {
+    fx_reloads_.push_back(std::move(file));
+  }
+  ++fx_version_;  // wakes the present thread's sync
+}
+
+std::vector<std::string> Runtime::take_fx_reloads() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(fx_reloads_, {});
 }
 
 std::shared_ptr<const fx::Catalog> Runtime::fx_catalog() const {

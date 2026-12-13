@@ -106,6 +106,7 @@ class Effect {
   std::chrono::steady_clock::time_point timings_published_{};
   bool fx_supported_ = false;
   uint64_t fx_version_seen_ = 0;
+  std::vector<std::string> fx_rebuild_;  // files whose contents changed, for the next load
   settings::FxSettings fx_settings_;
   std::vector<std::string> fx_requested_;   // file names of the last load request
   settings::DepthSettings depth_settings_;  // depth macros of the last load request

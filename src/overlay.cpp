@@ -333,6 +333,7 @@ bool Overlay::build(const FrameState& frame) {
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;
+  apply_maker(runtime);
   apply_fx(runtime);
   if (model.rebind_request) {
     switch (*model.rebind_request) {
@@ -403,7 +404,96 @@ void Overlay::fill_fx(Runtime& runtime) {
   model.rescan_requested = false;
   if (model.tab == ui::Tab::Presets && presets_listed_for_ != ui::Tab::Presets)
     model.presets = settings::list_presets();
+  if (model.tab == ui::Tab::Create && presets_listed_for_ != ui::Tab::Create) list_made();
   presets_listed_for_ = model.tab;
+  model.maker_structure_changed = false;
+  model.maker_values_changed = false;
+  model.maker_create.reset();
+  model.maker_open.reset();
+  model.maker_close = false;
+}
+
+void Overlay::list_made() {
+  model_.made.clear();
+  for (const maker::Recipe& recipe : maker::list()) model_.made.push_back(recipe.name);
+}
+
+void Overlay::start_making(Runtime& runtime, maker::Recipe recipe) {
+  ui::MenuModel& model = model_;
+  model.recipe = std::move(recipe);
+  model.maker_expanded = -1;
+  model.maker_notice.clear();
+  runtime.rescan_shaders();  // a new file must be found before the chain can load it
+  const std::string file = maker::catalog_name(model.recipe.name);
+  const bool listed = std::any_of(model.chain.begin(), model.chain.end(),
+                                  [&](const settings::FxEntry& e) { return e.file == file; });
+  if (!listed) model.chain.push_back({file, "", true});
+  sync_maker_values();
+  log::info("maker: editing {}", file);
+}
+
+void Overlay::sync_maker_values() {
+  ui::MenuModel& model = model_;
+  // The menu's values for the made shader are exactly its blocks' values.
+  auto& values = model.values[maker::catalog_name(model.recipe.name)];
+  values.clear();
+  for (const maker::Block& block : model.recipe.blocks) {
+    const maker::BlockDef* def = maker::find_block(block.type);
+    if (def == nullptr) continue;
+    for (size_t p = 0; p < def->params.size() && p < block.values.size(); ++p) {
+      values[maker::uniform_name(block, def->params[p])] = block.values[p];
+    }
+  }
+  model.fx_changed = true;
+}
+
+void Overlay::save_made() {
+  maker_save_due_.reset();
+  if (std::string error = maker::save(model_.recipe); !error.empty()) {
+    model_.maker_notice = "Couldn't save: " + error;
+    log::error("maker: {}", error);
+  }
+}
+
+void Overlay::apply_maker(Runtime& runtime) {
+  ui::MenuModel& model = model_;
+  if (model.maker_create) {
+    maker::Recipe recipe{maker::clean_name(*model.maker_create), {}};
+    model.maker_name.fill('\0');
+    for (maker::Recipe& existing : maker::list()) {
+      if (existing.name == recipe.name) recipe = std::move(existing);  // never overwrite: open it instead
+    }
+    if (std::string error = maker::save(recipe); !error.empty()) {
+      model.maker_notice = "Couldn't create it: " + error;
+      log::error("maker: {}", error);
+    } else {
+      start_making(runtime, std::move(recipe));
+    }
+  }
+  if (model.maker_open) {
+    for (maker::Recipe& existing : maker::list()) {
+      if (existing.name == *model.maker_open) start_making(runtime, std::move(existing));
+    }
+  }
+  if (model.recipe.name.empty()) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (model.maker_structure_changed) {
+    // Blocks changed: write the file now and recompile it.
+    save_made();
+    sync_maker_values();
+    runtime.request_fx_reload(maker::catalog_name(model.recipe.name));
+  } else if (model.maker_values_changed) {
+    // Values reach the running shader as uniforms at once; the file's defaults follow shortly.
+    sync_maker_values();
+    maker_save_due_ = now + std::chrono::milliseconds(800);
+  }
+  if (maker_save_due_ && now >= *maker_save_due_) save_made();
+  if (model.maker_close) {
+    if (maker_save_due_) save_made();
+    model.recipe = {};
+    model.maker_notice.clear();
+    list_made();
+  }
 }
 
 void Overlay::apply_fx(Runtime& runtime) {

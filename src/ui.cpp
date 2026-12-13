@@ -1316,6 +1316,302 @@ void hud_editor(const Theme& theme, MenuModel& model) {
 }
 
 // ---------------------------------------------------------------------------
+// Create tab: the shader maker
+
+/// One parameter of a block: label and value on a line, the control below.
+bool maker_param(const Theme& theme, MenuModel& model, const maker::ParamDef& param,
+                 std::vector<float>& value) {
+  ImGui::PushID(param.key);
+  const float left = ImGui::GetCursorPosX();
+  const float width = ImGui::GetContentRegionAvail().x;
+  bool changed = false;
+  if (param.kind == maker::ParamKind::Colour) {
+    const float y = ImGui::GetCursorPosY();
+    text_colored(theme, theme.text, model.regular, theme.font_small, param.label);
+    ImGui::SameLine(left + width - theme.px(40.0f));
+    ImGui::SetCursorPosY(y - theme.px(2.0f));
+    changed = ImGui::ColorEdit3("##c", value.data(),
+                                ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                                    ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoOptions);
+    if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  } else {
+    text_colored(theme, theme.text, model.regular, theme.font_small, param.label);
+    const std::string shown = param.step >= 1.0f
+                                  ? std::format("{:.0f}", value[0])
+                                  : (param.max - param.min > 10.0f ? std::format("{:.1f}", value[0])
+                                                                   : std::format("{:.2f}", value[0]));
+    ImGui::PushFont(model.regular, theme.px(theme.font_small));
+    ImGui::SameLine(left + width - ImGui::CalcTextSize(shown.c_str()).x);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme.text_muted);
+    ImGui::TextUnformatted(shown.c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    changed = ImGui::SliderFloat("##v", &value[0], param.min, param.max, "",
+                                 ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    if (changed && param.step > 0.0f) value[0] = std::round(value[0] / param.step) * param.step;
+  }
+  ImGui::PopID();
+  return changed;
+}
+
+/// A block in the stack: grip, name, switch, X; expands to its parameters.
+/// Returns true when the block should be removed.
+bool maker_row(const Theme& theme, MenuModel& model, int index, float width) {
+  maker::Block& block = model.recipe.blocks[static_cast<size_t>(index)];
+  const maker::BlockDef* def = maker::find_block(block.type);
+  if (def == nullptr) return true;
+  const bool expanded = model.maker_expanded == index;
+  ImGui::PushID(static_cast<int>(block.id));
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const float h = theme.px(theme.row_height + 6.0f);
+  const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+
+  const float grip_w = theme.px(18.0f);
+  ImGui::InvisibleButton("##grip", {grip_w, h});
+  const bool grip_hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  if (grip_hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+    ImGui::SetDragDropPayload("PUP_MAKER_ROW", &index, sizeof(index));
+    ImGui::EndDragDropSource();
+  }
+  draw_icon(theme, draw, Icon::Handle, {row_pos.x + grip_w * 0.5f, row_pos.y + h * 0.5f}, theme.px(14.0f),
+            theme.u32(grip_hot ? theme.accent : with_alpha(theme.text_muted, 0.7f)));
+
+  const float switch_w = theme.px(46.0f);
+  const float close_w = theme.px(28.0f);
+  ImGui::SameLine(0, theme.px(theme.space_xs));
+  const ImVec2 name_pos = ImGui::GetCursorScreenPos();
+  const float name_w = width - grip_w - switch_w - close_w - theme.px(theme.space_xs + theme.space_s);
+  if (ImGui::InvisibleButton("##name", {name_w, h})) model.maker_expanded = expanded ? -1 : index;
+  const bool name_hot = ImGui::IsItemHovered();
+  const ImRect row_rect{row_pos, {row_pos.x + width, row_pos.y + h}};
+  if (ImGui::BeginDragDropTargetCustom(row_rect, ImGui::GetID("##row"))) {
+    const ImGuiPayload* hovering = ImGui::GetDragDropPayload();
+    if (hovering != nullptr && hovering->IsDataType("PUP_MAKER_ROW")) {
+      const int from = *static_cast<const int*>(hovering->Data);
+      if (from != index) {
+        const float y = from > index ? row_rect.Min.y : row_rect.Max.y;
+        draw->AddLine({row_rect.Min.x, y}, {row_rect.Max.x, y}, theme.u32(theme.accent), theme.px(2.0f));
+      }
+    }
+    if (const ImGuiPayload* payload =
+            ImGui::AcceptDragDropPayload("PUP_MAKER_ROW", ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+      const int from = *static_cast<const int*>(payload->Data);
+      if (from != index && from >= 0 && from < static_cast<int>(model.recipe.blocks.size())) {
+        maker::Block moved = model.recipe.blocks[static_cast<size_t>(from)];
+        model.recipe.blocks.erase(model.recipe.blocks.begin() + from);
+        model.recipe.blocks.insert(model.recipe.blocks.begin() + index, std::move(moved));
+        model.maker_expanded = -1;
+        model.maker_structure_changed = true;
+        ImGui::EndDragDropTarget();
+        ImGui::PopID();
+        return false;  // the list changed under us
+      }
+    }
+    ImGui::EndDragDropTarget();
+  }
+  if (name_hot) {
+    draw->AddRectFilled({name_pos.x - theme.px(4.0f), name_pos.y + theme.px(2.0f)},
+                        {name_pos.x + name_w, name_pos.y + h - theme.px(2.0f)}, theme.u32(theme.control),
+                        theme.px(theme.radius_control));
+  }
+  const float t = animate(ImGui::GetID("##chev"), expanded ? 1.0f : 0.0f);
+  draw_icon(theme, draw, Icon::Chevron, {name_pos.x + theme.px(8.0f), name_pos.y + h * 0.5f}, theme.px(12.0f),
+            theme.u32(theme.text_muted), t);
+  const float text_x = name_pos.x + theme.px(22.0f);
+  ImGui::PushFont(model.semibold, theme.px(theme.font_body));
+  const float label_h = ImGui::GetFontSize();
+  draw->AddText({text_x, name_pos.y + h * 0.5f - label_h + theme.px(1.0f)},
+                theme.u32(block.enabled ? theme.text : theme.text_muted), def->name);
+  ImGui::PopFont();
+  ImGui::PushFont(model.regular, theme.px(theme.font_small - 1.0f));
+  draw->PushClipRect(name_pos, {name_pos.x + name_w - theme.px(4.0f), name_pos.y + h}, true);
+  draw->AddText({text_x, name_pos.y + h * 0.5f + theme.px(1.0f)},
+                theme.u32(with_alpha(theme.text_muted, 0.85f)), def->description);
+  draw->PopClipRect();
+  ImGui::PopFont();
+
+  ImGui::SameLine(0, theme.px(theme.space_xs));
+  const ImVec2 close_pos = ImGui::GetCursorScreenPos();
+  const bool remove =
+      close_button(theme, "##remove", {close_pos.x, close_pos.y + (h - close_w) * 0.5f}, {close_w, close_w});
+  ImGui::Dummy({close_w, h});
+  ImGui::SameLine(0, theme.px(theme.space_s));
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (h - theme.px(26.0f)) * 0.5f);
+  if (paw_switch(theme, "##on", &block.enabled)) model.maker_structure_changed = true;
+
+  if (expanded) {
+    ImGui::Indent(grip_w + theme.px(theme.space_s));
+    ImGui::PushItemWidth(-FLT_MIN);
+    for (size_t p = 0; p < def->params.size() && p < block.values.size(); ++p) {
+      if (maker_param(theme, model, def->params[p], block.values[p])) model.maker_values_changed = true;
+      ImGui::Dummy({0, theme.px(2.0f)});
+    }
+    ImGui::PopItemWidth();
+    ImGui::Unindent(grip_w + theme.px(theme.space_s));
+    ImGui::Dummy({0, theme.px(theme.space_xs)});
+  }
+  ImGui::PopID();
+  return remove;
+}
+
+void maker_add_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##maker_add");
+  const float width = card.inner_width();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Add a block");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "Blocks run top to bottom. Click one to add it to the end.");
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  struct Group {
+    maker::BlockKind kind;
+    const char* title;
+  };
+  constexpr Group kGroups[] = {{maker::BlockKind::Colour, "Colour and light"},
+                               {maker::BlockKind::Sample, "Detail and lens"},
+                               {maker::BlockKind::Depth, "Depth (needs the game's depth buffer)"}};
+  const float gap = theme.px(theme.space_s);
+  const float tile_w = (width - gap) * 0.5f;
+  const float tile_h = theme.px(48.0f);
+  for (const Group& group : kGroups) {
+    ImGui::Dummy({0, theme.px(2.0f)});
+    text_colored(theme, theme.text_muted, model.semibold, theme.font_small, group.title);
+    int column = 0;
+    const float left = ImGui::GetCursorPosX();
+    for (const maker::BlockDef& def : maker::blocks()) {
+      if (def.kind != group.kind) continue;
+      if (column == 1) ImGui::SameLine(left + tile_w + gap);
+      const ImVec2 pos = ImGui::GetCursorScreenPos();
+      ImGui::PushID(def.type);
+      if (ImGui::InvisibleButton("##tile", {tile_w, tile_h})) {
+        if (std::optional<maker::Block> block = maker::make_block(model.recipe, def.type)) {
+          model.recipe.blocks.push_back(std::move(*block));
+          model.maker_expanded = static_cast<int>(model.recipe.blocks.size()) - 1;
+          model.maker_structure_changed = true;
+        }
+      }
+      const bool hot = ImGui::IsItemHovered();
+      if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      ImDrawList* draw = ImGui::GetWindowDrawList();
+      draw->AddRectFilled(pos, {pos.x + tile_w, pos.y + tile_h},
+                          theme.u32(hot ? theme.control_hover : theme.control),
+                          theme.px(theme.radius_control));
+      if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+        draw->AddRect(pos, {pos.x + tile_w, pos.y + tile_h}, theme.u32(theme.accent),
+                      theme.px(theme.radius_control), theme.px(1.5f));
+      }
+      draw_icon(theme, draw, Icon::Plus, {pos.x + theme.px(16.0f), pos.y + tile_h * 0.5f}, theme.px(12.0f),
+                theme.u32(hot ? theme.accent : theme.text_muted));
+      const float text_x = pos.x + theme.px(30.0f);
+      ImGui::PushFont(model.semibold, theme.px(theme.font_small + 1.0f));
+      draw->AddText({text_x, pos.y + theme.px(7.0f)}, theme.u32(theme.text), def.name);
+      ImGui::PopFont();
+      ImGui::PushFont(model.regular, theme.px(theme.font_small - 1.0f));
+      draw->PushClipRect(pos, {pos.x + tile_w - theme.px(6.0f), pos.y + tile_h}, true);
+      draw->AddText({text_x, pos.y + theme.px(26.0f)}, theme.u32(theme.text_muted), def.description);
+      draw->PopClipRect();
+      ImGui::PopFont();
+      if (hot) ImGui::SetTooltip("%s", def.description);
+      ImGui::PopID();
+      column = 1 - column;
+    }
+    ImGui::Dummy({0, theme.px(theme.space_xs)});
+  }
+}
+
+void create_tab(const Theme& theme, MenuModel& model) {
+  if (model.recipe.name.empty()) {
+    tab_header(theme, model, "Create", "Stack ready-made blocks into your own shader. No code needed.");
+    {
+      Card card(theme, "##maker_new");
+      const float width = card.inner_width();
+      text_colored(theme, theme.text, model.semibold, theme.font_body, "New shader");
+      text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                   "It's saved as a normal .fx file in My Shaders, so you can share it.");
+      ImGui::Dummy({0, theme.px(theme.space_xs)});
+      ImGui::PushFont(model.semibold, theme.px(theme.font_body));
+      const float button_w = ImGui::CalcTextSize("Create").x + theme.px(28.0f);
+      ImGui::PopFont();
+      const bool entered =
+          text_field(theme, model, "##maker_name", "Name, e.g. Rainy night", model.maker_name.data(),
+                     model.maker_name.size(), width - button_w - theme.px(theme.space_s));
+      ImGui::SameLine(0, theme.px(theme.space_s));
+      const bool has_name = !maker::clean_name(model.maker_name.data()).empty();
+      if ((primary_button(theme, model, "Create", has_name) || (entered && has_name))) {
+        model.maker_create = std::string(model.maker_name.data());
+      }
+    }
+    Card card(theme, "##maker_list");
+    const float width = card.inner_width();
+    const float left = ImGui::GetCursorPosX();
+    text_colored(theme, theme.text, model.semibold, theme.font_body, "Your shaders");
+    if (model.made.empty()) {
+      text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                   "None yet. Name one above to start.");
+    }
+    for (const std::string& name : model.made) {
+      ImGui::PushID(name.c_str());
+      const float y = ImGui::GetCursorPosY();
+      const float h = theme.px(theme.row_height);
+      ImGui::SetCursorPosY(y + (h - theme.px(theme.font_body)) * 0.5f - theme.px(1.0f));
+      text_colored(theme, theme.text, model.regular, theme.font_body, name);
+      ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+      const float edit_w = ImGui::CalcTextSize("Edit").x + ImGui::GetStyle().FramePadding.x * 2;
+      ImGui::PopFont();
+      ImGui::SameLine(left + width - edit_w);
+      ImGui::SetCursorPosY(y +
+                           (h - theme.px(theme.font_small) - ImGui::GetStyle().FramePadding.y * 2) * 0.5f);
+      if (link_button(theme, model, "Edit")) model.maker_open = name;
+      ImGui::SetCursorPosY(y + h);
+      ImGui::Dummy({0, 0});
+      ImGui::PopID();
+    }
+    if (!model.maker_notice.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+      text_colored(theme, theme.accent_hover, model.regular, theme.font_small, model.maker_notice);
+      ImGui::PopTextWrapPos();
+    }
+    return;
+  }
+
+  tab_header(theme, model, model.recipe.name.c_str(),
+             "Changes show in game as you make them. It's also in your Effects list.");
+  {
+    Card card(theme, "##maker_blocks");
+    const float width = card.inner_width();
+    const float left = ImGui::GetCursorPosX();
+    text_colored(theme, theme.text, model.semibold, theme.font_body, "Blocks");
+    ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+    const float done_w = ImGui::CalcTextSize("Done").x + ImGui::GetStyle().FramePadding.x * 2;
+    ImGui::PopFont();
+    ImGui::SameLine(left + width - done_w);
+    if (link_button(theme, model, "Done")) model.maker_close = true;
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 std::format("My Shaders/{}.fx", model.recipe.name));
+    ImGui::Dummy({0, theme.px(theme.space_xs)});
+    if (model.recipe.blocks.empty()) {
+      text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                   "Empty for now: add a block below. Try Tint, then Vignette.");
+    }
+    for (int i = 0; i < static_cast<int>(model.recipe.blocks.size()); ++i) {
+      if (i > 0) divider(theme, width);
+      if (maker_row(theme, model, i, width)) {
+        model.recipe.blocks.erase(model.recipe.blocks.begin() + i);
+        model.maker_expanded = -1;
+        model.maker_structure_changed = true;
+        break;
+      }
+    }
+    if (!model.maker_notice.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+      text_colored(theme, theme.accent_hover, model.regular, theme.font_small, model.maker_notice);
+      ImGui::PopTextWrapPos();
+    }
+  }
+  maker_add_card(theme, model);
+}
+
+// ---------------------------------------------------------------------------
 // Presets tab
 
 void presets_tab(const Theme& theme, MenuModel& model) {
@@ -1496,6 +1792,7 @@ void sidebar(const Theme& theme, MenuModel& model, float height) {
     const char* label;
   };
   static constexpr Item kItems[] = {{Tab::Effects, Icon::Effects, "Effects"},
+                                    {Tab::Create, Icon::Plus, "Create"},
                                     {Tab::Presets, Icon::Presets, "Presets"},
                                     {Tab::Controls, Icon::Controls, "Controls"},
                                     {Tab::Settings, Icon::Settings, "Settings"}};
@@ -1763,6 +2060,9 @@ void draw_menu(const Theme& theme, MenuModel& model) {
     switch (model.tab) {
       case Tab::Effects:
         effects_tab(theme, model);
+        break;
+      case Tab::Create:
+        create_tab(theme, model);
         break;
       case Tab::Presets:
         presets_tab(theme, model);

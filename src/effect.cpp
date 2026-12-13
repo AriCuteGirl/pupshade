@@ -488,6 +488,10 @@ void Effect::sync_fx() {
   if (changed) {
     fx_version_seen_ = version;
     fx_settings_ = runtime.fx_settings();
+    if (std::vector<std::string> reloads = runtime.take_fx_reloads(); !reloads.empty()) {
+      fx_rebuild_ = std::move(reloads);
+      fx_requested_.clear();  // same names, new contents: load them again
+    }
     load_fx_files();
   }
   if (changed || adopted) apply_fx_settings();
@@ -544,6 +548,7 @@ void Effect::load_fx_files() {
       {"RESHADE_DEPTH_INPUT_IS_LOGARITHMIC", depth.logarithmic ? "1" : "0"},
       {"RESHADE_DEPTH_LINEARIZATION_FAR_PLANE", std::format("{:.1f}", depth.far_plane)},
   };
+  request.rebuild = std::exchange(fx_rebuild_, {});
   log::info("fx: loading {} effect file(s)", request.files.size());
   chain_->load(std::move(request));
 }

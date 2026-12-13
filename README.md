@@ -138,6 +138,14 @@ should be dark and far things bright. If it looks inverted or flipped, switch
 choice is shared by every game (`~/.config/pupshade/menu.toml`). The Effects tab also shows
 what each shader costs on the GPU, and PupShade's total.
 
+### Make your own shader
+
+The **Create** tab builds a shader from blocks, no code needed. Name it, click *Create*,
+then add blocks like Tint, Vignette, Glow or Pixelate. They run top to bottom; drag the
+grip to reorder, the switch to bypass one, the X to remove. Changes show in game as you
+make them. Each shader is a normal ReShade `.fx` file in
+`~/.local/share/pupshade/shaders/My Shaders/`, so you can share it or keep editing it later.
+
 ### Compare
 
 Flip **Compare** at the bottom of the menu's sidebar to split the screen: the game's own
@@ -272,7 +280,8 @@ assets/fonts/       Inter (SIL OFL 1.1)
 4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(done)*
 5. **M4** ReShade FX effects, tabbed menu, presets. *(done)*
 6. **M5** Depth buffer access, HUD boxes, anti-cheat guard. *(done, testing)*
-7. **M6** Design polish: themes, presets, split-screen compare.
+7. **M6** Design polish: themes, split-screen compare, cost meter, shader maker. *(in progress)*
+8. Node view for the shader maker.
 
 ## Anti-cheat
 

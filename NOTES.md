@@ -63,8 +63,14 @@
   pass; Xvfb app (/tmp/xapp, XAPP_DEPTH=1) showed 0.1..0.9 depth slope read back right.
 - Test manifest for Xvfb runs: build/x86_64/tests/pupshade.test.json (the root one is the
   install manifest after a reconfigure).
+- Shader maker (owner picked "stack building blocks"; nodes later): src/shader_maker (15 blocks,
+  generate -> normal .fx with the recipe as `//@ ` TOML lines, parse reads it back), Create tab
+  in ui.cpp, overlay apply_maker. Structure changes save + Runtime::request_fx_reload so the
+  chain recompiles that file (ChainRequest::rebuild); value changes save after 800ms.
+  Verified on Xvfb: create, add Tint/Pixelate (multi-pass), slider saves, reopen via Edit.
 
 ## Next
+- Shader maker: node view on top of blocks; delete a made shader from the menu.
 - M5 test in Dying Light: Depth View near-dark/far-bright, Settings > Depth status, HUD boxes
   over the HUD. Untested on real DXVK: depth choice heuristics, D24S8 copies, NVIDIA.
 - Possible: skip the depth conversion pass when no enabled effect uses depth (done: only
@@ -76,6 +82,8 @@
   targets). Native Linux games have no wheel (would need libXi). Verify in Dying Light.
 
 ## Gotchas
+- X11 typing is keymap polling: xdotool `type` drops letters (press+release inside one
+  frame). Real typing is fine; in tests hold each key (keydown, sleep, keyup).
 - Don't wait on all frame fences after this frame's fence was reset (deadlock): sync_depth
   runs before the per-frame wait/reset in Effect::submit.
 - Our own Cmd* calls go through device_.vk (next layer), so the depth tracker never counts them.

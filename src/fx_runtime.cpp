@@ -1228,7 +1228,11 @@ void FxChain::load(ChainRequest request) {
     worker_.join();
   }
   std::vector<std::string> loaded;
-  for (const LoadedEffect& e : effects_) loaded.push_back(e.name);
+  for (const LoadedEffect& e : effects_) {
+    const bool stale =
+        std::find(request.rebuild.begin(), request.rebuild.end(), e.name) != request.rebuild.end();
+    if (!stale) loaded.push_back(e.name);
+  }
   loading_ = true;
   worker_ = std::jthread(
       [this, request = std::move(request), loaded = std::move(loaded)](std::stop_token stop) mutable {
@@ -1294,7 +1298,8 @@ std::optional<std::vector<LoadedEffect>> FxChain::adopt() {
       }
       return false;
     };
-    if (!take(effects_)) take(pending_effects_);
+    // Freshly built first: a rebuilt file replaces the loaded one, which retires.
+    if (!take(pending_effects_)) take(effects_);
   }
   std::vector<LoadedEffect> retired;
   for (LoadedEffect& e : effects_) {

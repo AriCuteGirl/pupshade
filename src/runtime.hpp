@@ -81,6 +81,10 @@ class Runtime {
   /// The shader files found at start (or the last rescan).
   std::shared_ptr<const fx::Catalog> fx_catalog() const;
   void rescan_shaders();
+  /// Recompiles `file` (a catalog name) if it is loaded: its contents changed on disk.
+  void request_fx_reload(std::string file);
+  /// The files asked for since the last call.
+  std::vector<std::string> take_fx_reloads();
   /// Loaded effects as the present thread last published them, for the menu.
   std::shared_ptr<const fx::Status> fx_status() const;
   void publish_fx_status(fx::Status status);
@@ -140,6 +144,7 @@ class Runtime {
   settings::DepthSettings depth_;  // under mutex_, like fx_
   settings::HudSettings hud_;      // under mutex_
   std::atomic<uint64_t> fx_version_{1};
+  std::vector<std::string> fx_reloads_;  // under mutex_
   std::shared_ptr<const fx::Catalog> catalog_;
   std::shared_ptr<const fx::Status> fx_status_;
   GpuTimings timings_;  // under mutex_

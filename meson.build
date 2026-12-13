@@ -52,6 +52,7 @@ core_sources = files(
   'src/log.cpp',
   'src/process.cpp',
   'src/settings.cpp',
+  'src/shader_maker.cpp',
 )
 # toml++ (MIT, vendored single header at v3.5.1) reads the settings files.
 # ReShadeFX (BSD-3, vendored from ReShade v6.8.0) compiles .fx effects to

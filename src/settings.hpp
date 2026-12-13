@@ -136,6 +136,13 @@ std::string load_menu_theme();
 /// Returns an error message, or empty.
 std::string save_menu_theme(std::string_view name);
 
+/// Writes `text` to `path` atomically (temporary file, then rename), creating the
+/// directory if needed. Returns an error message, or empty.
+std::string write_atomic(const std::filesystem::path& path, const std::string& text);
+/// Reads a small text file (settings size). Sets `missing` when it does not exist.
+/// Returns an error message, or empty.
+std::string read_small_file(const std::filesystem::path& path, std::string& text, bool& missing);
+
 /// $XDG_CONFIG_HOME/pupshade, or ~/.config/pupshade; empty if neither is known.
 std::filesystem::path config_dir();
 

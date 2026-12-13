@@ -74,6 +74,14 @@ class Overlay {
   /// Copies FX state into the model before drawing, and applies its edits after.
   void fill_fx(Runtime& runtime);
   void apply_fx(Runtime& runtime);
+  /// Shader maker requests: create, open, save (now or shortly), reload, close.
+  void apply_maker(Runtime& runtime);
+  void start_making(Runtime& runtime, maker::Recipe recipe);
+  void sync_maker_values();
+  void save_made();
+  void list_made();
+  /// When the made shader's file should next be written (values settle first).
+  std::optional<std::chrono::steady_clock::time_point> maker_save_due_;
 };
 
 }  // namespace pupshade

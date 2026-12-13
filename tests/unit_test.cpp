@@ -22,6 +22,7 @@
 #include "log.hpp"
 #include "process.hpp"
 #include "settings.hpp"
+#include "shader_maker.hpp"
 
 namespace {
 
@@ -512,6 +513,47 @@ void test_anticheat() {
 
 }  // namespace
 
+void test_shader_maker() {
+  namespace maker = pupshade::maker;
+  namespace fx = pupshade::fx;
+  // Every block alone, then all of them together, must compile.
+  maker::Recipe all{"Everything", {}};
+  for (const maker::BlockDef& def : maker::blocks()) {
+    maker::Recipe one{std::string(def.name), {}};
+    one.blocks.push_back(*maker::make_block(one, def.type));
+    const fx::CompileResult result = fx::compile_source(maker::generate(one), "/tmp/one.fx", fx_options());
+    if (!result.effect) std::fprintf(stderr, "block %s:\n%s", def.type, result.errors.c_str());
+    expect(result.effect.has_value(), "every maker block compiles on its own");
+    expect(!result.effect || result.effect->uses_depth == (def.kind == maker::BlockKind::Depth),
+           "only depth blocks read depth");
+    all.blocks.push_back(*maker::make_block(all, def.type));
+  }
+  all.blocks[1].enabled = false;
+  all.blocks[3].values[0] = {0.25f, 0.5f, 1.0f};
+  const std::string text = maker::generate(all);
+  const fx::CompileResult result = fx::compile_source(text, "/tmp/all.fx", fx_options());
+  if (!result.effect) std::fprintf(stderr, "%s", result.errors.c_str());
+  expect(result.effect.has_value(), "all maker blocks compile together");
+  expect(result.effect && result.effect->module.techniques.size() == 1 &&
+             result.effect->module.techniques[0].passes.size() > 1,
+         "blocks that read neighbours start new passes");
+  const std::optional<maker::Recipe> back = maker::parse(text);
+  expect(back && *back == all, "recipe round trips through the .fx file");
+  expect(!maker::parse("technique T { pass { } }"), "other shaders are not maker recipes");
+
+  // Empty recipe: still a valid shader that leaves the picture alone.
+  expect(fx::compile_source(maker::generate({"Nothing", {}}), "/tmp/n.fx", fx_options()).effect.has_value(),
+         "an empty recipe compiles");
+  // Ids stay unique and uniform names follow them.
+  maker::Recipe r{"x", {}};
+  r.blocks.push_back(*maker::make_block(r, "tint"));
+  r.blocks.push_back(*maker::make_block(r, "tint"));
+  expect(r.blocks[0].id != r.blocks[1].id, "new blocks get fresh ids");
+  expect(!maker::make_block(r, "nope"), "unknown block types are refused");
+  expect(maker::clean_name("  My   Sha/der!  ") == "My Shader", "names are cleaned for files");
+  expect(maker::clean_name("///").empty(), "unusable names are empty");
+}
+
 int main() {
   test_log_levels();
   test_base_name();
@@ -528,6 +570,7 @@ int main() {
   test_fx_presets_and_catalog();
   test_cursor_theme();
   test_anticheat();
+  test_shader_maker();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }
