@@ -275,6 +275,7 @@ bool Overlay::build(const FrameState& frame) {
   model.fps = runtime.fps();
   model.effects = runtime.effects_enabled.load();
   model.compare = runtime.compare.load();
+  model.timings = runtime.timings();
   model.compare_split = runtime.compare_split.load();
   model.clarity = runtime.clarity.load();
   model.depth = runtime.depth_settings();

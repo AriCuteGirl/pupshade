@@ -83,6 +83,11 @@ namespace pupshade {
   X(CmdEndRendering)                 \
   X(CmdEndRenderingKHR)              \
   X(CmdDrawIndexed)                  \
+  X(CreateQueryPool)                 \
+  X(DestroyQueryPool)                \
+  X(CmdResetQueryPool)               \
+  X(CmdWriteTimestamp)               \
+  X(GetQueryPoolResults)             \
   X(CmdDrawIndirect)                 \
   X(CmdDrawIndexedIndirect)          \
   X(CmdDrawIndirectCount)            \

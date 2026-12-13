@@ -335,6 +335,16 @@ void Runtime::set_hud_settings(settings::HudSettings hud) {
   hud_ = std::move(hud);  // sync_settings sees the change and autosaves it
 }
 
+GpuTimings Runtime::timings() const {
+  std::lock_guard lock(mutex_);
+  return timings_;
+}
+
+void Runtime::publish_timings(GpuTimings timings) {
+  std::lock_guard lock(mutex_);
+  timings_ = std::move(timings);
+}
+
 std::shared_ptr<const fx::Catalog> Runtime::fx_catalog() const {
   std::lock_guard lock(mutex_);
   return catalog_;

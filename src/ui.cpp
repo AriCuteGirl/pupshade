@@ -779,6 +779,17 @@ bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
                 theme.u32(with_alpha(theme.text_muted, 0.85f)), entry.file.c_str());
   ImGui::PopFont();
 
+  // GPU cost at the right of the name area; pink when it is heavy.
+  if (const auto cost = model.timings.per_effect.find(entry.file);
+      entry.enabled && cost != model.timings.per_effect.end()) {
+    const std::string text = std::format("{:.2f} ms", cost->second);
+    ImGui::PushFont(model.regular, theme.px(theme.font_small));
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    draw->AddText({name_pos.x + name_w - size.x - theme.px(8.0f), name_pos.y + (h - size.y) * 0.5f},
+                  theme.u32(cost->second >= 2.0f ? theme.accent_hover : theme.text_muted), text.c_str());
+    ImGui::PopFont();
+  }
+
   // Status tag after the name.
   std::string tag;
   ImVec4 tag_fill = theme.control;
@@ -845,6 +856,16 @@ void chain_card(const Theme& theme, MenuModel& model) {
       model.fx_changed = true;
       break;
     }
+  }
+  if (model.timings.total_ms > 0.0f && model.effects) {
+    divider(theme, width);
+    const std::string total =
+        std::format("PupShade costs {:.2f} ms a frame on the GPU", model.timings.total_ms);
+    ImGui::PushFont(model.regular, theme.px(theme.font_small));
+    const float w = ImGui::CalcTextSize(total.c_str()).x;
+    ImGui::PopFont();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + width - w);
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small, total);
   }
 }
 

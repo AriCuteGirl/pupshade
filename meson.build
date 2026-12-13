@@ -78,6 +78,7 @@ reshadefx = static_library(
 layer_sources = core_sources + files(
   'src/depth.cpp',
   'src/depth_input.cpp',
+  'src/gpu_timer.cpp',
   'src/dispatch.cpp',
   'src/effect.cpp',
   'src/fonts.cpp',

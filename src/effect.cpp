@@ -12,6 +12,7 @@
 // SPIR-V generated at build time from src/shaders by glslangValidator.
 #include "clarity_frag.h"
 #include "fullscreen_vert.h"
+#include "gpu_timer.hpp"
 
 namespace pupshade {
 namespace {
@@ -80,6 +81,7 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
       return nullptr;
     }
   }
+  effect->timer_ = GpuTimer::create(device, queue_family, effect->frames_.size());
   log::info("effect ready: {} images, {}x{}", image_count, info.extent.width, info.extent.height);
   // ReShadeFX emits SPIR-V 1.3, which needs Vulkan 1.1 (every DXVK/VKD3D game has it).
   effect->fx_supported_ = device.api_version >= VK_API_VERSION_1_1;
@@ -414,8 +416,8 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   return succeeded(device_.set_loader_data(dev, frame.commands), "set loader data on command buffer");
 }
 
-void Effect::record_effect(const Frame& frame, const EffectParams& params, const FrameState& state,
-                           bool depth) {
+void Effect::record_effect(const Frame& frame, size_t slot, const EffectParams& params,
+                           const FrameState& state, bool depth) {
   const VkExtent2D extent = extent_;
   const DeviceDispatch& vk = device_.vk;
   const VkCommandBuffer cmd = frame.commands;
@@ -426,6 +428,8 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
                                                      VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
   vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
                         nullptr, 0, nullptr, 1, &to_copy);
+  // Unlabelled intervals (copy, depth, output) count towards the total only.
+  if (timer_) timer_->begin(cmd, slot, "");
   chain_->record_input(cmd, frame.swapchain_image);
   if (depth) depth_input_->record(cmd);
 
@@ -437,7 +441,14 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
     info.frame_time_ms = state.delta_seconds * 1000.0f;
     info.frame_count = frame_count_++;
     info.overlay_open = state.menu_open;
-    chain_->record_effects(cmd, info);
+    if (timer_) {
+      const std::vector<std::string> names = chain_->step_names();
+      chain_->record_effects(cmd, info, [&](size_t step) {
+        timer_->mark(cmd, slot, step < names.size() ? names[step] : std::string());
+      });
+    } else {
+      chain_->record_effects(cmd, info);
+    }
   }
 
   // 3. The swapchain image is drawn into; the chain output is already readable.
@@ -465,6 +476,7 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
   vk.CmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), &params);
   vk.CmdDraw(cmd, 3, 1, 0, 0);
   vk.CmdEndRenderPass(cmd);
+  if (timer_) timer_->end(cmd, slot);
 }
 
 void Effect::sync_fx() {
@@ -656,8 +668,19 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
   // The previous submission for this image normally finished long ago; this
   // only waits if the game presents the same image twice in a row very fast.
   if (!succeeded(vk.WaitForFences(dev, 1, &frame.in_flight, VK_TRUE, UINT64_MAX),
-                 "wait for previous frame") ||
-      !succeeded(vk.ResetFences(dev, 1, &frame.in_flight), "reset fence") ||
+                 "wait for previous frame")) {
+    return std::nullopt;
+  }
+  if (timer_) {
+    // This image's last submission is done, so its timestamps are ready.
+    timer_->collect(image_index);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - timings_published_ > std::chrono::milliseconds(250)) {
+      timings_published_ = now;
+      Runtime::get().publish_timings(timer_->timings());
+    }
+  }
+  if (!succeeded(vk.ResetFences(dev, 1, &frame.in_flight), "reset fence") ||
       !succeeded(vk.ResetCommandBuffer(frame.commands, 0), "reset command buffer")) {
     return std::nullopt;
   }
@@ -684,7 +707,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     }
     // Compare only while the menu is open: it is for tuning, not for playing.
     if (state.menu_open && runtime.compare.load()) params.split = runtime.compare_split.load();
-    record_effect(frame, params, state, depth);
+    record_effect(frame, image_index, params, state, depth);
   }
   if (menu) {
     overlay->record(frame.commands, frame.framebuffer);
@@ -717,6 +740,7 @@ Effect::~Effect() {
   const VkDevice dev = device_.device;
   overlay_.reset();
   depth_input_.reset();
+  timer_.reset();
   chain_.reset();
   for (Frame& frame : frames_) {
     if (frame.in_flight) vk.DestroyFence(dev, frame.in_flight, nullptr);

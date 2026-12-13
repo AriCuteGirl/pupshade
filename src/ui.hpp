@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "fx_catalog.hpp"
+#include "gpu_timer.hpp"
 #include "imgui.h"
 #include "settings.hpp"
 
@@ -110,6 +111,8 @@ struct MenuModel {
   std::vector<std::string> shader_dirs;         // where shaders are looked for
   std::vector<std::string> presets;
   std::string fx_notice;  // preset saved / failed...
+  /// GPU cost of the effects (read only; empty when the GPU can't measure it).
+  GpuTimings timings;
   /// The game's depth buffer as the tracker sees it (read only).
   bool depth_available = false;  // false: depth tracking is off for this game
   int depth_width = 0;           // 0 until a depth buffer is found

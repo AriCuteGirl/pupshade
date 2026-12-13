@@ -2,12 +2,14 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <vector>
 
 #include "depth_input.hpp"
 #include "fx_runtime.hpp"
+#include "gpu_timer.hpp"
 #include "settings.hpp"
 
 namespace pupshade {
@@ -69,7 +71,8 @@ class Effect {
 
   bool create_shared(VkFormat format, VkExtent2D extent);
   bool create_frame(Frame& frame, VkFormat format, VkExtent2D extent);
-  void record_effect(const Frame& frame, const EffectParams& params, const FrameState& state, bool depth);
+  void record_effect(const Frame& frame, size_t slot, const EffectParams& params, const FrameState& state,
+                     bool depth);
   /// Follows the runtime's FX settings: loads/unloads files, sets the draw
   /// order and uniform values, and publishes the state for the menu.
   void sync_fx();
@@ -99,6 +102,8 @@ class Effect {
   VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;  // Clarity's input: the chain's output
   std::unique_ptr<fx::FxChain> chain_;
   std::unique_ptr<DepthInput> depth_input_;  // null without a depth tracker
+  std::unique_ptr<GpuTimer> timer_;          // null when the queue has no timestamps
+  std::chrono::steady_clock::time_point timings_published_{};
   bool fx_supported_ = false;
   uint64_t fx_version_seen_ = 0;
   settings::FxSettings fx_settings_;

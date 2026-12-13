@@ -9,6 +9,7 @@
 
 #include "config.hpp"
 #include "fx_catalog.hpp"
+#include "gpu_timer.hpp"
 #include "input.hpp"
 #include "process.hpp"
 
@@ -83,6 +84,9 @@ class Runtime {
   /// Loaded effects as the present thread last published them, for the menu.
   std::shared_ptr<const fx::Status> fx_status() const;
   void publish_fx_status(fx::Status status);
+  /// GPU cost of the effects, published by the present thread a few times a second.
+  GpuTimings timings() const;
+  void publish_timings(GpuTimings timings);
 
   /// Smoothed frames per second over recent presents.
   float fps() const { return fps_.load(); }
@@ -138,6 +142,7 @@ class Runtime {
   std::atomic<uint64_t> fx_version_{1};
   std::shared_ptr<const fx::Catalog> catalog_;
   std::shared_ptr<const fx::Status> fx_status_;
+  GpuTimings timings_;  // under mutex_
   uint64_t fx_status_generation_ = 0;
 };
 

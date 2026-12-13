@@ -1369,7 +1369,16 @@ void FxChain::record_input(VkCommandBuffer cmd, VkImage source) {
                         nullptr, 2, to_read);
 }
 
-void FxChain::record_effects(VkCommandBuffer cmd, const FrameInfo& frame) {
+std::vector<std::string> FxChain::step_names() const {
+  std::vector<std::string> names;
+  for (const ChainStep& step : steps_) {
+    names.push_back(step.effect < effects_.size() ? effects_[step.effect].name : std::string());
+  }
+  return names;
+}
+
+void FxChain::record_effects(VkCommandBuffer cmd, const FrameInfo& frame,
+                             const std::function<void(size_t)>& mark) {
   // Uniforms first (transfers cannot happen inside the passes), once per effect.
   std::vector<bool> uploaded(effects_.size(), false);
   for (const ChainStep& step : steps_) {
@@ -1379,9 +1388,12 @@ void FxChain::record_effects(VkCommandBuffer cmd, const FrameInfo& frame) {
     effect.uniforms().update_sources(frame);
     effect.record_uniforms(cmd);
   }
-  for (const ChainStep& step : steps_) {
+  for (size_t i = 0; i < steps_.size(); ++i) {
+    if (mark) mark(i);
+    const ChainStep& step = steps_[i];
     if (step.effect < effects_.size()) effects_[step.effect].effect->record_technique(cmd, step.technique);
   }
+  if (mark) mark(steps_.size());
 }
 
 VkImageView FxChain::output_view(VkFormat swapchain_format) const {

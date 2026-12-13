@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -174,7 +175,11 @@ class FxChain {
   /// Copies the presented image into the chain (it must be in TRANSFER_SRC_OPTIMAL).
   void record_input(VkCommandBuffer cmd, VkImage source);
   /// Draws the steps.
-  void record_effects(VkCommandBuffer cmd, const FrameInfo& frame);
+  /// `mark(i)` runs before step i and `mark(steps)` after the last (for GPU timing); may be empty.
+  void record_effects(VkCommandBuffer cmd, const FrameInfo& frame,
+                      const std::function<void(size_t)>& mark = nullptr);
+  /// Effect file name of each step, in order (labels for timings).
+  std::vector<std::string> step_names() const;
   /// The final picture, sampled with the view matching `swapchain_format`
   /// (sRGB swapchains read through the sRGB view, so values round-trip).
   VkImageView output_view(VkFormat swapchain_format) const;
