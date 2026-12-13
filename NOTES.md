@@ -70,8 +70,13 @@
   Verified on Xvfb: create, add Tint/Pixelate (multi-pass), slider saves, reopen via Edit.
 
 ## Next
-- Shader maker: node view on top of blocks. (Delete from the menu done: maker::remove only
-  deletes clean names whose file parses as a maker recipe.)
+- Node editor (owner picked "blocks plus mix and masks", own canvas, no deps): Recipe.graph
+  with game/output nodes and Block.inputs (ids, -1 unlinked) and pos; recipe version 2 only
+  for graphs. GraphWriter: nodes inline as n<id> locals; the input of any Sample node gets a
+  pass into an RGBA16F Tex<id>. Loops are cut, off nodes pass through. UI: node_editor in
+  ui.cpp (full screen like the HUD editor), add_node splices after the selection.
+  Verified on Xvfb: Game > Pixelate > Mix(centre mask) > Screen pixelates only the middle.
+- Next for nodes: zoom (no native wheel), keyboard delete, undo.
 - M5 test in Dying Light: Depth View near-dark/far-bright, Settings > Depth status, HUD boxes
   over the HUD. Untested on real DXVK: depth choice heuristics, D24S8 copies, NVIDIA.
 - Possible: skip the depth conversion pass when no enabled effect uses depth (done: only

@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cmath>
 #include <format>
+#include <span>
 
 #include "imgui_internal.h"
 
@@ -451,6 +452,28 @@ bool close_button(const Theme& theme, const char* id, ImVec2 pos, ImVec2 size) {
   return pressed;
 }
 
+/// A dropdown over `items`; `value` holds the chosen index as a float, like uniforms do.
+bool combo_field(const Theme& theme, std::span<const std::string> items, float& value) {
+  const int selected = static_cast<int>(value);
+  const std::string preview =
+      selected >= 0 && selected < static_cast<int>(items.size()) ? items[selected] : std::to_string(selected);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {theme.px(6.0f), theme.px(6.0f)});
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme.px(4.0f), theme.px(2.0f)});
+  const bool open = ImGui::BeginCombo("##v", preview.c_str(), ImGuiComboFlags_HeightLarge);
+  ImGui::PopStyleVar(2);
+  bool changed = false;
+  if (open) {
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+      if (ImGui::Selectable(items[i].c_str(), i == selected, 0, {0, theme.px(24.0f)})) {
+        value = static_cast<float>(i);
+        changed = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  return changed;
+}
+
 /// A text-only accent button ("Reset", "Remove", "Load").
 bool link_button(const Theme& theme, const MenuModel& model, const char* label, bool danger = false) {
   ImGui::PushFont(model.semibold, theme.px(theme.font_small));
@@ -599,23 +622,7 @@ void uniform_editor(const Theme& theme, MenuModel& model, const std::string& fil
     }
   } else if ((u.ui == fx::UiType::kCombo || u.ui == fx::UiType::kList || u.ui == fx::UiType::kRadio) &&
              !u.items.empty()) {
-    int selected = static_cast<int>(values[0]);
-    const std::string preview = selected >= 0 && selected < static_cast<int>(u.items.size())
-                                    ? u.items[selected]
-                                    : std::to_string(selected);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {theme.px(6.0f), theme.px(6.0f)});
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme.px(4.0f), theme.px(2.0f)});
-    const bool open = ImGui::BeginCombo("##v", preview.c_str(), ImGuiComboFlags_HeightLarge);
-    ImGui::PopStyleVar(2);
-    if (open) {
-      for (int i = 0; i < static_cast<int>(u.items.size()); ++i) {
-        if (ImGui::Selectable(u.items[i].c_str(), i == selected, 0, {0, theme.px(24.0f)})) {
-          values[0] = static_cast<float>(i);
-          changed = true;
-        }
-      }
-      ImGui::EndCombo();
-    }
+    changed = combo_field(theme, u.items, values[0]);
   } else if (u.ui == fx::UiType::kColor && count >= 3) {
     const ImGuiColorEditFlags flags =
         ImGuiColorEditFlags_Float | ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_NoOptions;
@@ -1334,6 +1341,16 @@ bool maker_param(const Theme& theme, MenuModel& model, const maker::ParamDef& pa
                                 ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
                                     ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoOptions);
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  } else if (param.kind == maker::ParamKind::Choice) {
+    text_colored(theme, theme.text, model.regular, theme.font_small, param.label);
+    std::vector<std::string> items;
+    for (std::string_view rest = param.items != nullptr ? param.items : ""; !rest.empty();) {
+      const size_t bar = rest.find('|');
+      items.emplace_back(rest.substr(0, bar));
+      rest = bar == std::string_view::npos ? std::string_view() : rest.substr(bar + 1);
+    }
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    changed = combo_field(theme, items, value[0]);
   } else {
     text_colored(theme, theme.text, model.regular, theme.font_small, param.label);
     const std::string shown = param.step >= 1.0f
@@ -1479,7 +1496,7 @@ void maker_add_card(const Theme& theme, MenuModel& model) {
     int column = 0;
     const float left = ImGui::GetCursorPosX();
     for (const maker::BlockDef& def : maker::blocks()) {
-      if (def.kind != group.kind) continue;
+      if (def.kind != group.kind || !maker::fits_list(def)) continue;
       if (column == 1) ImGui::SameLine(left + tile_w + gap);
       const ImVec2 pos = ImGui::GetCursorScreenPos();
       ImGui::PushID(def.type);
@@ -1517,6 +1534,499 @@ void maker_add_card(const Theme& theme, MenuModel& model) {
     }
     ImGui::Dummy({0, theme.px(theme.space_xs)});
   }
+}
+
+// ---------------------------------------------------------------------------
+// Node editor: the made shader as a graph, full screen over the live game.
+
+constexpr float kNodeWidth = 184.0f;
+constexpr float kNodeHeader = 34.0f;
+constexpr float kNodeRow = 24.0f;
+constexpr float kPortRadius = 6.0f;
+constexpr float kNodePanelWidth = 300.0f;
+
+const char* node_title(const maker::Block& node) {
+  if (node.type == maker::kGameType) return "Game";
+  if (node.type == maker::kOutputType) return "Screen";
+  const maker::BlockDef* def = maker::find_block(node.type);
+  return def != nullptr ? def->name : node.type.c_str();
+}
+
+std::vector<const char*> node_input_names(const maker::Block& node) {
+  if (node.type == maker::kOutputType) return {"Picture"};
+  std::vector<const char*> names;
+  if (const maker::BlockDef* def = maker::find_block(node.type)) {
+    for (const maker::Port& port : def->inputs) names.push_back(port.name);
+  }
+  return names;
+}
+
+maker::Block* find_node(maker::Recipe& graph, int64_t id) {
+  for (maker::Block& block : graph.blocks) {
+    if (block.id == id) return &block;
+  }
+  return nullptr;
+}
+
+/// Where the editor draws a node, in screen pixels.
+struct NodeBox {
+  ImVec2 min;
+  ImVec2 max;
+};
+
+NodeBox node_box(const Theme& theme, const MenuModel& model, const maker::Block& node) {
+  const size_t rows = maker::input_kinds(node).size();
+  const ImVec2 min{model.nodes.pan.x + theme.px(node.pos[0]), model.nodes.pan.y + theme.px(node.pos[1])};
+  const float height = kNodeHeader + static_cast<float>(rows) * kNodeRow + (rows > 0 ? 8.0f : 6.0f);
+  return {min, {min.x + theme.px(kNodeWidth), min.y + theme.px(height)}};
+}
+
+ImVec2 input_port(const Theme& theme, const NodeBox& box, size_t port) {
+  return {box.min.x, box.min.y + theme.px(kNodeHeader + kNodeRow * (static_cast<float>(port) + 0.5f))};
+}
+
+ImVec2 output_port(const Theme& theme, const NodeBox& box) {
+  return {box.max.x, box.min.y + theme.px(kNodeHeader * 0.5f)};
+}
+
+ImVec4 port_colour(const Theme& theme, maker::PortKind kind) {
+  return kind == maker::PortKind::Picture ? theme.accent : theme.text_muted;
+}
+
+struct NodeHit {
+  enum class Part : uint8_t { None, Body, Close, Input, Output };
+  Part part = Part::None;
+  uint32_t node = 0;
+  size_t port = 0;
+};
+
+/// What is under the mouse: ports win over bodies, nodes drawn on top win.
+NodeHit node_hit(const Theme& theme, const MenuModel& model, ImVec2 mouse) {
+  const float reach = theme.px(kPortRadius + 5.0f);
+  const auto near = [&](ImVec2 p) {
+    return (mouse.x - p.x) * (mouse.x - p.x) + (mouse.y - p.y) * (mouse.y - p.y) <= reach * reach;
+  };
+  const std::vector<maker::Block>& blocks = model.recipe.blocks;
+  // Hit order is draw order reversed: the selected node is drawn last.
+  std::vector<const maker::Block*> order;
+  for (const maker::Block& b : blocks) {
+    if (b.id != model.nodes.selected) order.push_back(&b);
+  }
+  for (const maker::Block& b : blocks) {
+    if (b.id == model.nodes.selected) order.push_back(&b);
+  }
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const maker::Block& node = **it;
+    const NodeBox box = node_box(theme, model, node);
+    for (size_t p = 0; p < maker::input_kinds(node).size(); ++p) {
+      if (near(input_port(theme, box, p))) return {NodeHit::Part::Input, node.id, p};
+    }
+    if (maker::output_kind(node) && near(output_port(theme, box))) return {NodeHit::Part::Output, node.id, 0};
+    if (mouse.x < box.min.x || mouse.y < box.min.y || mouse.x > box.max.x || mouse.y > box.max.y) continue;
+    const bool close = !maker::is_io(node.type) && mouse.y < box.min.y + theme.px(kNodeHeader) &&
+                       mouse.x > box.max.x - theme.px(30.0f);
+    return {close ? NodeHit::Part::Close : NodeHit::Part::Body, node.id, 0};
+  }
+  return {};
+}
+
+void draw_wire(ImDrawList* draw, ImVec2 from, ImVec2 to, ImU32 colour, float thickness) {
+  const float bend = std::max(std::abs(to.x - from.x) * 0.5f, 40.0f);
+  draw->AddBezierCubic(from, {from.x + bend, from.y}, {to.x - bend, to.y}, to, colour, thickness);
+}
+
+/// Removes a node. Whatever it fed now reads the node's own first input of the
+/// same kind, so deleting a block from the middle of a chain keeps the chain.
+void delete_node(MenuModel& model, uint32_t id) {
+  maker::Recipe& graph = model.recipe;
+  const maker::Block* node = find_node(graph, id);
+  if (node == nullptr || maker::is_io(node->type)) return;
+  int32_t bridge = maker::kUnlinked;
+  const std::optional<maker::PortKind> out = maker::output_kind(*node);
+  const std::vector<maker::PortKind> kinds = maker::input_kinds(*node);
+  for (size_t p = 0; p < kinds.size() && p < node->inputs.size(); ++p) {
+    if (kinds[p] == out) {
+      bridge = node->inputs[p];
+      break;
+    }
+  }
+  std::erase_if(graph.blocks, [&](const maker::Block& b) { return b.id == id; });
+  for (maker::Block& b : graph.blocks) {
+    for (int32_t& input : b.inputs) {
+      if (input == static_cast<int32_t>(id)) input = bridge;
+    }
+  }
+  if (model.nodes.selected == id) model.nodes.selected = -1;
+  model.maker_structure_changed = true;
+}
+
+/// Adds a node. With a node selected, the new one follows it: a picture block
+/// is spliced in after it (the pictures it fed now come from the new node), a
+/// mask reads it. A Mix spliced in starts as "before over after": Base is the
+/// selected node's own input and Top the selected node, so nothing changes until
+/// a mask is wired in.
+void add_node(const Theme& theme, MenuModel& model, const maker::BlockDef& def, ImVec2 display) {
+  maker::Recipe& graph = model.recipe;
+  std::optional<maker::Block> block = maker::make_block(graph, def.type);
+  if (!block) return;
+  const float s = std::max(theme.px(1.0f), 0.01f);
+  block->pos = {(display.x * 0.4f - model.nodes.pan.x) / s, (display.y * 0.5f - model.nodes.pan.y) / s};
+  maker::Block* selected = find_node(graph, model.nodes.selected);
+  const std::optional<maker::PortKind> selected_out =
+      selected != nullptr ? maker::output_kind(*selected) : std::nullopt;
+  if (selected_out && !def.inputs.empty() && def.inputs[0].kind == *selected_out) {
+    const uint32_t from = selected->id;
+    const std::array<float, 2> at = selected->pos;
+    const int32_t before = selected->inputs.empty() ? maker::kUnlinked : selected->inputs[0];
+    if (def.output == *selected_out) {
+      for (maker::Block& b : graph.blocks) {
+        // Only the picture line moves over; masks reading the selected node keep reading it.
+        const bool on_line = b.type == maker::kOutputType || maker::output_kind(b) == def.output;
+        const std::vector<maker::PortKind> kinds = maker::input_kinds(b);
+        for (size_t p = 0; on_line && p < b.inputs.size() && p < kinds.size(); ++p) {
+          if (b.inputs[p] == static_cast<int32_t>(from) && kinds[p] == def.output) {
+            b.inputs[p] = static_cast<int32_t>(block->id);
+          }
+        }
+        if (b.pos[0] > at[0] && std::abs(b.pos[1] - at[1]) < 60.0f) b.pos[0] += 230.0f;  // make room
+      }
+      block->pos = {at[0] + 230.0f, at[1]};
+    } else {
+      block->pos = {at[0] + 115.0f, at[1] + 150.0f};
+    }
+    block->inputs[0] = static_cast<int32_t>(from);
+    if (def.type == std::string_view("mix")) {
+      block->inputs[0] = maker::is_io(selected->type) ? maker::kUnlinked : before;
+      block->inputs[1] = static_cast<int32_t>(from);
+    }
+  } else if (selected != nullptr) {
+    block->pos = {selected->pos[0], selected->pos[1] + 150.0f};  // nothing to wire: park it below
+  }
+  model.nodes.selected = block->id;
+  graph.blocks.push_back(std::move(*block));
+  model.maker_structure_changed = true;
+}
+
+/// Pans so every node sits in the middle of the free space left of the side panel.
+void fit_nodes(const Theme& theme, MenuModel& model, ImVec2 display) {
+  if (model.recipe.blocks.empty()) return;
+  ImVec2 lo{FLT_MAX, FLT_MAX};
+  ImVec2 hi{-FLT_MAX, -FLT_MAX};
+  model.nodes.pan = {0, 0};
+  for (const maker::Block& node : model.recipe.blocks) {
+    const NodeBox box = node_box(theme, model, node);
+    lo = {std::min(lo.x, box.min.x), std::min(lo.y, box.min.y)};
+    hi = {std::max(hi.x, box.max.x), std::max(hi.y, box.max.y)};
+  }
+  const float free_width = display.x - theme.px(kNodePanelWidth + 48.0f);
+  model.nodes.pan = {free_width * 0.5f - (lo.x + hi.x) * 0.5f, display.y * 0.5f - (lo.y + hi.y) * 0.5f};
+}
+
+void draw_node(const Theme& theme, const MenuModel& model, ImDrawList* draw, const maker::Block& node,
+               const NodeHit& hot, bool wiring, const std::optional<uint32_t>& wire_from) {
+  const NodeBox box = node_box(theme, model, node);
+  const bool selected = node.id == model.nodes.selected;
+  const float r = theme.px(theme.radius_card);
+  draw->AddRectFilled({box.min.x + theme.px(2.0f), box.min.y + theme.px(4.0f)},
+                      {box.max.x + theme.px(2.0f), box.max.y + theme.px(6.0f)}, theme.u32(theme.shadow), r);
+  draw->AddRectFilled(box.min, box.max, theme.u32(theme.popup), r);
+  // Header: accent-tinted for the game and the screen, so the ends of the line stand out.
+  const ImVec2 header_max{box.max.x, box.min.y + theme.px(kNodeHeader)};
+  const bool io = maker::is_io(node.type);
+  draw->AddRectFilled(box.min, header_max, theme.u32(io ? theme.accent_soft : theme.card), r,
+                      ImDrawFlags_RoundTop);
+  draw->AddRect(box.min, box.max,
+                theme.u32(selected                                                   ? theme.accent
+                          : (hot.node == node.id && hot.part != NodeHit::Part::None) ? theme.control_hover
+                                                                                     : theme.border),
+                r, theme.px(selected ? 2.0f : 1.0f));
+  const ImVec4 title_colour = node.enabled ? theme.text : theme.text_muted;
+  draw->AddText(
+      model.semibold, theme.px(theme.font_body),
+      {box.min.x + theme.px(12.0f), box.min.y + theme.px((kNodeHeader - theme.font_body) * 0.5f - 1.0f)},
+      theme.u32(title_colour), node_title(node));
+  if (!node.enabled) {
+    const float w = ImGui::CalcTextSize("Off").x;
+    draw->AddText(
+        model.regular, theme.px(theme.font_small),
+        {header_max.x - theme.px(36.0f) - w, box.min.y + theme.px((kNodeHeader - theme.font_small) * 0.5f)},
+        theme.u32(theme.text_muted), "Off");
+  }
+  if (!io) {
+    const bool close_hot = hot.node == node.id && hot.part == NodeHit::Part::Close;
+    draw_icon(theme, draw, Icon::Close,
+              {header_max.x - theme.px(16.0f), box.min.y + theme.px(kNodeHeader * 0.5f)}, theme.px(9.0f),
+              theme.u32(close_hot ? theme.accent : theme.text_muted));
+  }
+  // Ports. While wiring, inputs that would take the wire get a ring.
+  const std::vector<maker::PortKind> kinds = maker::input_kinds(node);
+  const std::vector<const char*> names = node_input_names(node);
+  for (size_t p = 0; p < kinds.size(); ++p) {
+    const ImVec2 at = input_port(theme, box, p);
+    const bool linked = p < node.inputs.size() && node.inputs[p] != maker::kUnlinked;
+    const bool takes = wiring && wire_from && maker::can_link(model.recipe, *wire_from, node.id, p);
+    const ImU32 colour = theme.u32(port_colour(theme, kinds[p]));
+    if (takes) draw->AddCircle(at, theme.px(kPortRadius + 4.0f), colour, 0, theme.px(1.5f));
+    if (linked) {
+      draw->AddCircleFilled(at, theme.px(kPortRadius), colour);
+    } else {
+      draw->AddCircleFilled(at, theme.px(kPortRadius), theme.u32(theme.popup));
+      draw->AddCircle(at, theme.px(kPortRadius - 1.0f), colour, 0, theme.px(2.0f));
+    }
+    const std::string label = p < names.size() ? names[p] : "";
+    const std::string hint = linked                                 ? label
+                             : kinds[p] == maker::PortKind::Picture ? label + "  (game)"
+                                                                    : label + "  (all)";
+    draw->AddText(model.regular, theme.px(theme.font_small),
+                  {at.x + theme.px(14.0f), at.y - theme.px(theme.font_small * 0.5f + 1.0f)},
+                  theme.u32(linked ? theme.text : theme.text_muted), hint.c_str());
+  }
+  if (const std::optional<maker::PortKind> out = maker::output_kind(node)) {
+    const ImVec2 at = output_port(theme, box);
+    draw->AddCircleFilled(at, theme.px(kPortRadius + 2.0f), theme.u32(theme.popup));
+    draw->AddCircleFilled(at, theme.px(kPortRadius), theme.u32(port_colour(theme, *out)));
+  }
+}
+
+void node_toolbar(const Theme& theme, MenuModel& model, ImVec2 display) {
+  const float pad = theme.px(theme.space_m);
+  ImGui::SetNextWindowPos({(display.x - theme.px(kNodePanelWidth + 48.0f)) * 0.5f, theme.px(24.0f)},
+                          ImGuiCond_Always, {0.5f, 0.0f});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad + theme.px(4.0f), pad});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme.px(theme.radius_window));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme.popup);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+  if (ImGui::Begin("##node_toolbar", nullptr, kFlags)) {
+    ImGui::BeginGroup();
+    text_colored(theme, theme.text, model.semibold, theme.font_body, model.recipe.name);
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 "Drag from a dot to wire it. Drag empty space to look around.");
+    ImGui::EndGroup();
+    ImGui::SameLine(0, theme.px(theme.space_l) * 2.0f);
+    const float y = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(y + theme.px(4.0f));
+    if (link_button(theme, model, "Fit")) model.nodes.fit = true;
+    ImGui::SameLine(0, theme.px(theme.space_xs));
+    ImGui::SetCursorPosY(y + theme.px(4.0f));
+    if (link_button(theme, model, "Add node")) ImGui::OpenPopup("##add_node");
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {theme.px(8.0f), theme.px(8.0f)});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme.px(4.0f), theme.px(2.0f)});
+    if (ImGui::BeginPopup("##add_node")) {
+      struct Group {
+        const char* title;
+        bool (*holds)(const maker::BlockDef&);
+      };
+      constexpr Group kGroups[] = {
+          {"Colour and light",
+           [](const maker::BlockDef& d) {
+             return maker::fits_list(d) && d.kind == maker::BlockKind::Colour;
+           }},
+          {"Detail and lens",
+           [](const maker::BlockDef& d) {
+             return maker::fits_list(d) && d.kind == maker::BlockKind::Sample;
+           }},
+          {"Depth",
+           [](const maker::BlockDef& d) { return maker::fits_list(d) && d.kind == maker::BlockKind::Depth; }},
+          {"Mix and masks", [](const maker::BlockDef& d) { return !maker::fits_list(d); }},
+      };
+      for (const Group& group : kGroups) {
+        if (&group != kGroups) ImGui::Dummy({0, theme.px(6.0f)});
+        text_colored(theme, theme.text_muted, model.semibold, theme.font_small, group.title);
+        ImGui::Dummy({0, theme.px(2.0f)});
+        for (const maker::BlockDef& def : maker::blocks()) {
+          if (!group.holds(def)) continue;
+          if (ImGui::Selectable(def.name, false, 0, {theme.px(220.0f), theme.px(24.0f)})) {
+            add_node(theme, model, def, display);
+          }
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", def.description);
+        }
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::SameLine(0, theme.px(theme.space_s));
+    ImGui::SetCursorPosY(y + theme.px(1.0f));
+    if (primary_button(theme, model, "Done")) model.nodes.open = false;
+  }
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(2);
+}
+
+/// The selected node's settings, on the right.
+void node_panel(const Theme& theme, MenuModel& model, ImVec2 display) {
+  maker::Block* node = find_node(model.recipe, model.nodes.selected);
+  if (node == nullptr) return;
+  const float pad = theme.px(theme.space_l);
+  ImGui::SetNextWindowPos({display.x - theme.px(24.0f), theme.px(24.0f)}, ImGuiCond_Always, {1.0f, 0.0f});
+  ImGui::SetNextWindowSizeConstraints({theme.px(kNodePanelWidth), 0},
+                                      {theme.px(kNodePanelWidth), display.y - theme.px(48.0f)});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad, pad});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme.px(theme.radius_window));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme.popup);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+  if (ImGui::Begin("##node_panel", nullptr, kFlags)) {
+    ImGui::PushID(static_cast<int>(node->id));
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float left = ImGui::GetCursorPosX();
+    const maker::BlockDef* def = maker::find_block(node->type);
+    text_colored(theme, theme.text, model.semibold, theme.font_body, node_title(*node));
+    ImGui::PushTextWrapPos(left + width);
+    const char* about = def != nullptr                   ? def->description
+                        : node->type == maker::kGameType ? "The game's picture, before this shader."
+                                                         : "What you see. Wire the end of your line here.";
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small, about);
+    ImGui::PopTextWrapPos();
+    if (def != nullptr) {
+      ImGui::Dummy({0, theme.px(theme.space_xs)});
+      const float y = ImGui::GetCursorPosY();
+      ImGui::SetCursorPosY(y + theme.px(4.0f));
+      text_colored(theme, theme.text, model.regular, theme.font_small, "On");
+      ImGui::SameLine(left + width - theme.px(46.0f));
+      ImGui::SetCursorPosY(y);
+      if (paw_switch(theme, "##on", &node->enabled)) model.maker_structure_changed = true;
+      for (size_t p = 0; p < def->params.size() && p < node->values.size(); ++p) {
+        ImGui::Dummy({0, theme.px(2.0f)});
+        if (maker_param(theme, model, def->params[p], node->values[p])) model.maker_values_changed = true;
+      }
+      ImGui::Dummy({0, theme.px(theme.space_s)});
+      if (link_button(theme, model, "Delete node", true)) delete_node(model, node->id);
+    }
+    ImGui::PopID();
+  }
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(2);
+}
+
+void node_editor(const Theme& theme, MenuModel& model) {
+  const ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 display = io.DisplaySize;
+  MenuModel::NodeCanvas& canvas = model.nodes;
+  if (canvas.fit) {
+    fit_nodes(theme, model, display);
+    canvas.fit = false;
+  }
+  ImGui::SetNextWindowPos({0, 0});
+  ImGui::SetNextWindowSize(display);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
+  ImGui::Begin("##node_editor", nullptr, kFlags);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  // Dim the game enough to read the nodes, not so much that the effect can't be judged.
+  draw->AddRectFilled({0, 0}, display, theme.u32(with_alpha(theme.shadow, 0.45f)));
+  const float grid = theme.px(28.0f);
+  for (float x = std::fmod(canvas.pan.x, grid); x < display.x; x += grid) {
+    for (float y = std::fmod(canvas.pan.y, grid); y < display.y; y += grid) {
+      draw->AddRectFilled({x, y}, {x + theme.px(1.5f), y + theme.px(1.5f)}, theme.u32(theme.divider));
+    }
+  }
+
+  const ImVec2 mouse = io.MousePos;
+  const bool over = ImGui::IsWindowHovered();
+  const NodeHit hot =
+      over && canvas.drag == MenuModel::NodeCanvas::Drag::None ? node_hit(theme, model, mouse) : NodeHit{};
+  using Drag = MenuModel::NodeCanvas::Drag;
+  if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    maker::Block* node = find_node(model.recipe, hot.node);
+    switch (hot.part) {
+      case NodeHit::Part::Output:
+        canvas.drag = Drag::Wire;
+        canvas.node = hot.node;
+        break;
+      case NodeHit::Part::Input:
+        // Grabbing a wired input picks the wire up from that end.
+        if (node != nullptr && hot.port < node->inputs.size() && node->inputs[hot.port] != maker::kUnlinked) {
+          canvas.drag = Drag::Wire;
+          canvas.node = static_cast<uint32_t>(node->inputs[hot.port]);
+          node->inputs[hot.port] = maker::kUnlinked;
+          model.maker_structure_changed = true;
+        }
+        break;
+      case NodeHit::Part::Close:
+        delete_node(model, hot.node);
+        break;
+      case NodeHit::Part::Body:
+        canvas.selected = hot.node;
+        canvas.drag = Drag::Node;
+        canvas.node = hot.node;
+        canvas.grab = {mouse.x - (canvas.pan.x + theme.px(node->pos[0])),
+                       mouse.y - (canvas.pan.y + theme.px(node->pos[1]))};
+        canvas.moved = false;
+        break;
+      case NodeHit::Part::None:
+        canvas.selected = -1;
+        canvas.drag = Drag::Pan;
+        canvas.grab = {mouse.x - canvas.pan.x, mouse.y - canvas.pan.y};
+        break;
+    }
+  }
+  const bool released = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+  if (canvas.drag == Drag::Pan) {
+    canvas.pan = {mouse.x - canvas.grab.x, mouse.y - canvas.grab.y};
+  } else if (canvas.drag == Drag::Node) {
+    if (maker::Block* node = find_node(model.recipe, canvas.node)) {
+      const float s = std::max(theme.px(1.0f), 0.01f);
+      const std::array<float, 2> pos{(mouse.x - canvas.grab.x - canvas.pan.x) / s,
+                                     (mouse.y - canvas.grab.y - canvas.pan.y) / s};
+      canvas.moved = canvas.moved || pos != node->pos;
+      node->pos = pos;
+    }
+    if (released && canvas.moved) model.maker_values_changed = true;  // saved with the next write
+  } else if (canvas.drag == Drag::Wire && released) {
+    const NodeHit target = node_hit(theme, model, mouse);
+    maker::Block* node = find_node(model.recipe, target.node);
+    if (target.part == NodeHit::Part::Input && node != nullptr &&
+        maker::can_link(model.recipe, canvas.node, target.node, target.port)) {
+      node->inputs[target.port] = static_cast<int32_t>(canvas.node);
+      model.maker_structure_changed = true;
+    }
+  }
+  if (released) canvas.drag = Drag::None;
+
+  // Wires under nodes.
+  for (const maker::Block& node : model.recipe.blocks) {
+    const std::vector<maker::PortKind> kinds = maker::input_kinds(node);
+    const NodeBox box = node_box(theme, model, node);
+    for (size_t p = 0; p < kinds.size() && p < node.inputs.size(); ++p) {
+      const maker::Block* from = find_node(model.recipe, node.inputs[p]);
+      if (from == nullptr || maker::output_kind(*from) != kinds[p]) continue;
+      const ImVec4 colour = with_alpha(port_colour(theme, kinds[p]), node.enabled ? 0.9f : 0.45f);
+      draw_wire(draw, output_port(theme, node_box(theme, model, *from)), input_port(theme, box, p),
+                theme.u32(colour), theme.px(2.5f));
+    }
+  }
+  const bool wiring = canvas.drag == Drag::Wire;
+  const std::optional<uint32_t> wire_from = wiring ? std::optional(canvas.node) : std::nullopt;
+  const maker::Block* selected = nullptr;
+  for (const maker::Block& node : model.recipe.blocks) {
+    if (node.id == canvas.selected) {
+      selected = &node;
+      continue;
+    }
+    draw_node(theme, model, draw, node, hot, wiring, wire_from);
+  }
+  if (selected != nullptr) draw_node(theme, model, draw, *selected, hot, wiring, wire_from);
+  if (wiring) {
+    if (const maker::Block* from = find_node(model.recipe, canvas.node)) {
+      const ImVec4 colour = port_colour(theme, maker::output_kind(*from).value_or(maker::PortKind::Picture));
+      draw_wire(draw, output_port(theme, node_box(theme, model, *from)), mouse, theme.u32(colour),
+                theme.px(2.5f));
+    }
+  }
+
+  if (hot.part == NodeHit::Part::Close || hot.part == NodeHit::Part::Input ||
+      hot.part == NodeHit::Part::Output) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  } else if (hot.part == NodeHit::Part::Body || canvas.drag == Drag::Node || canvas.drag == Drag::Pan) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  }
+  ImGui::End();
+  node_toolbar(theme, model, display);
+  node_panel(theme, model, display);
 }
 
 void create_tab(const Theme& theme, MenuModel& model) {
@@ -1598,19 +2108,46 @@ void create_tab(const Theme& theme, MenuModel& model) {
 
   tab_header(theme, model, model.recipe.name.c_str(),
              "Changes show in game as you make them. It's also in your Effects list.");
+  // Back from the node editor: a graph that is still one straight line is a list again.
+  if (model.recipe.graph) {
+    if (std::optional<maker::Recipe> list = maker::to_list(model.recipe)) model.recipe = std::move(*list);
+  }
+  const auto open_nodes = [&model] {
+    model.recipe = maker::to_graph(model.recipe);
+    model.nodes = {};
+    model.nodes.open = true;
+    model.nodes.fit = true;
+    model.maker_structure_changed = true;
+  };
   {
     Card card(theme, "##maker_blocks");
     const float width = card.inner_width();
     const float left = ImGui::GetCursorPosX();
     text_colored(theme, theme.text, model.semibold, theme.font_body, "Blocks");
     ImGui::PushFont(model.semibold, theme.px(theme.font_small));
-    const float done_w = ImGui::CalcTextSize("Done").x + ImGui::GetStyle().FramePadding.x * 2;
+    const float pad = ImGui::GetStyle().FramePadding.x * 2;
+    const float done_w = ImGui::CalcTextSize("Done").x + pad;
+    const float nodes_w = ImGui::CalcTextSize("Node editor").x + pad;
     ImGui::PopFont();
+    if (!model.recipe.graph) {
+      ImGui::SameLine(left + width - done_w - nodes_w - theme.px(theme.space_xs));
+      if (link_button(theme, model, "Node editor")) open_nodes();
+    }
     ImGui::SameLine(left + width - done_w);
     if (link_button(theme, model, "Done")) model.maker_close = true;
     text_colored(theme, theme.text_muted, model.regular, theme.font_small,
                  std::format("My Shaders/{}.fx", model.recipe.name));
     ImGui::Dummy({0, theme.px(theme.space_xs)});
+    if (model.recipe.graph) {
+      // Branches and masks have no list form.
+      ImGui::PushTextWrapPos(left + width);
+      text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                   "This one has branches or masks, so it's edited as nodes.");
+      ImGui::PopTextWrapPos();
+      ImGui::Dummy({0, theme.px(theme.space_xs)});
+      if (primary_button(theme, model, "Open the node editor")) open_nodes();
+      return;
+    }
     if (model.recipe.blocks.empty()) {
       text_colored(theme, theme.text_muted, model.regular, theme.font_small,
                    "Empty for now: add a block below. Try Tint, then Vignette.");
@@ -2050,8 +2587,12 @@ void draw_menu(const Theme& theme, MenuModel& model) {
                                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse;
   model.typing = false;
   ImGui::PushFont(model.regular, theme.px(theme.font_body));
-  if (model.hud_editing) {
-    hud_editor(theme, model);
+  if (model.hud_editing || (model.nodes.open && !model.recipe.name.empty())) {
+    if (model.hud_editing) {
+      hud_editor(theme, model);
+    } else {
+      node_editor(theme, model);
+    }
     ImGui::PopFont();
     draw_cursor(theme, model);
     return;

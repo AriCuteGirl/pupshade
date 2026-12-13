@@ -241,6 +241,7 @@ bool Overlay::build(const FrameState& frame) {
     // Reopened: the menu, not a half-finished box edit.
     model_.hud_editing = false;
     model_.hud_drag = {};
+    model_.nodes.drag = ui::MenuModel::NodeCanvas::Drag::None;
   }
   last_build_ = now;
 
@@ -513,6 +514,7 @@ void Overlay::apply_maker(Runtime& runtime) {
   if (model.maker_close) {
     if (maker_save_due_) save_made();
     model.recipe = {};
+    model.nodes = {};
     model.maker_notice.clear();
     list_made();
   }

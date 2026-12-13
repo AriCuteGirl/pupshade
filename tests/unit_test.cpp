@@ -516,17 +516,43 @@ void test_anticheat() {
 void test_shader_maker() {
   namespace maker = pupshade::maker;
   namespace fx = pupshade::fx;
-  // Every block alone, then all of them together, must compile.
+  const auto compiles = [](const maker::Recipe& recipe, const char* what) {
+    const fx::CompileResult result =
+        fx::compile_source(maker::generate(recipe), "/tmp/maker.fx", fx_options());
+    if (!result.effect)
+      std::fprintf(stderr, "%s (%s):\n%s", what, recipe.name.c_str(), result.errors.c_str());
+    expect(result.effect.has_value(), what);
+    return result;
+  };
+  // Every node alone must compile: list blocks in a list, the rest wired into a small graph.
   maker::Recipe all{"Everything", {}};
   for (const maker::BlockDef& def : maker::blocks()) {
-    maker::Recipe one{std::string(def.name), {}};
-    one.blocks.push_back(*maker::make_block(one, def.type));
-    const fx::CompileResult result = fx::compile_source(maker::generate(one), "/tmp/one.fx", fx_options());
-    if (!result.effect) std::fprintf(stderr, "block %s:\n%s", def.type, result.errors.c_str());
-    expect(result.effect.has_value(), "every maker block compiles on its own");
+    maker::Recipe one = maker::to_graph({std::string(def.name), {}});
+    const uint32_t game = one.blocks[0].id;
+    maker::Block node = *maker::make_block(one, def.type);
+    const size_t at = one.blocks.size();
+    one.blocks.push_back(node);
+    for (size_t p = 0; p < def.inputs.size(); ++p) {
+      if (def.inputs[p].kind == maker::PortKind::Picture) {
+        one.blocks[at].inputs[p] = static_cast<int32_t>(game);
+      } else {
+        maker::Block mask = *maker::make_block(one, "radial_mask");
+        one.blocks[at].inputs[p] = static_cast<int32_t>(mask.id);
+        one.blocks.push_back(mask);
+      }
+    }
+    uint32_t result_id = node.id;
+    if (def.output == maker::PortKind::Mask) {
+      maker::Block mix = *maker::make_block(one, "mix");
+      mix.inputs = {static_cast<int32_t>(game), maker::kUnlinked, static_cast<int32_t>(node.id)};
+      result_id = mix.id;
+      one.blocks.push_back(mix);
+    }
+    one.blocks[1].inputs = {static_cast<int32_t>(result_id)};  // the output node
+    const fx::CompileResult result = compiles(one, "every maker node compiles on its own");
     expect(!result.effect || result.effect->uses_depth == (def.kind == maker::BlockKind::Depth),
-           "only depth blocks read depth");
-    all.blocks.push_back(*maker::make_block(all, def.type));
+           "only depth nodes read depth");
+    if (maker::fits_list(def)) all.blocks.push_back(*maker::make_block(all, def.type));
   }
   all.blocks[1].enabled = false;
   all.blocks[3].values[0] = {0.25f, 0.5f, 1.0f};
@@ -540,6 +566,51 @@ void test_shader_maker() {
   const std::optional<maker::Recipe> back = maker::parse(text);
   expect(back && *back == all, "recipe round trips through the .fx file");
   expect(!maker::parse("technique T { pass { } }"), "other shaders are not maker recipes");
+
+  // Lists and graphs convert both ways while they are one straight line.
+  const maker::Recipe graph = maker::to_graph(all);
+  expect(graph.graph && graph.blocks.size() == all.blocks.size() + 2,
+         "a list becomes a graph with game and output");
+  const std::optional<maker::Recipe> flat = maker::to_list(graph);
+  expect(flat && flat->blocks.size() == all.blocks.size() && flat->blocks[2].id == all.blocks[2].id,
+         "a straight graph becomes a list again");
+  // A branch: tint and glow mixed through a brightness mask, with an edge mask reading the tint.
+  maker::Recipe branched = maker::to_graph({"Branch", {}});
+  const auto add = [&](const char* type) -> maker::Block& {
+    branched.blocks.push_back(*maker::make_block(branched, type));
+    return branched.blocks.back();
+  };
+  const int32_t game = static_cast<int32_t>(branched.blocks[0].id);
+  const int32_t tint = static_cast<int32_t>(add("tint").id);
+  branched.blocks.back().inputs = {game};
+  const int32_t glow = static_cast<int32_t>(add("glow").id);
+  branched.blocks.back().inputs = {tint};
+  const int32_t edges = static_cast<int32_t>(add("edge_mask").id);
+  branched.blocks.back().inputs = {tint};
+  const int32_t bright = static_cast<int32_t>(add("bright_mask").id);
+  branched.blocks.back().inputs = {game};
+  const int32_t both = static_cast<int32_t>(add("combine_mask").id);
+  branched.blocks.back().inputs = {bright, edges};
+  const int32_t mix = static_cast<int32_t>(add("mix").id);
+  branched.blocks.back().inputs = {tint, glow, both};
+  branched.blocks[1].inputs = {mix};
+  const fx::CompileResult branch_result = compiles(branched, "a branched graph compiles");
+  expect(branch_result.effect && branch_result.effect->module.techniques[0].passes.size() == 2,
+         "the picture glow and edges read gets one texture pass");
+  expect(!maker::to_list(branched), "a branched graph is not a list");
+  const std::optional<maker::Recipe> branch_back = maker::parse(maker::generate(branched));
+  expect(branch_back && *branch_back == branched, "graphs round trip through the .fx file");
+  expect(!maker::can_link(branched, static_cast<uint32_t>(mix), static_cast<uint32_t>(tint), 0),
+         "links that would loop are refused");
+  expect(!maker::can_link(branched, static_cast<uint32_t>(bright), static_cast<uint32_t>(glow), 0),
+         "a mask can't feed a picture input");
+  expect(maker::can_link(branched, static_cast<uint32_t>(game), static_cast<uint32_t>(glow), 0),
+         "rewiring to the game picture is fine");
+  // A loop written by hand is cut, not followed forever; switched-off nodes pass through.
+  maker::Recipe looped = branched;
+  looped.blocks[2].inputs = {mix};
+  looped.blocks[3].enabled = false;
+  compiles(looped, "a looped graph still compiles");
 
   // Empty recipe: still a valid shader that leaves the picture alone.
   expect(fx::compile_source(maker::generate({"Nothing", {}}), "/tmp/n.fx", fx_options()).effect.has_value(),

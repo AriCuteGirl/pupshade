@@ -146,6 +146,18 @@ struct MenuModel {
   std::string maker_confirm_delete;  // the list row asking "Delete?"
   std::optional<std::string> maker_delete;
   std::string maker_notice;
+  /// The full-screen node editor for `recipe` (a graph while it is open).
+  struct NodeCanvas {
+    enum class Drag : uint8_t { None, Pan, Node, Wire };
+    bool open = false;
+    bool fit = false;       // centre the nodes on the next frame
+    ImVec2 pan{0, 0};       // screen position of the canvas origin
+    int64_t selected = -1;  // node id
+    Drag drag = Drag::None;
+    uint32_t node = 0;  // the dragged node, or the node a dragged wire comes from
+    ImVec2 grab{0, 0};
+    bool moved = false;
+  } nodes;
 
   // Menu state that lives across frames.
   Tab tab = Tab::Effects;

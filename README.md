@@ -146,6 +146,15 @@ grip to reorder, the switch to bypass one, the X to remove. Changes show in game
 make them. *Delete* in Your shaders removes one (it asks first). Each shader is a normal ReShade `.fx` file in
 `~/.local/share/pupshade/shaders/My Shaders/`, so you can share it or keep editing it later.
 
+For more control, click **Node editor**. It opens full screen over the game, so you
+see every change live. Your blocks become nodes wired from **Game** to **Screen**. Drag
+from a dot to wire it, and drag empty space to look around. **Add node** puts the new node
+after the selected one. **Mix** blends two pictures (normal, add, screen, multiply,
+overlay, soft light) through a mask. The masks pick bright or dark parts, a distance
+range, edges, the centre of the screen or one colour, and you can invert or combine
+them. For example, pixelate only the middle of the screen, or glow only on the
+brightest parts. A shader that is still one straight line goes back to the block list.
+
 ### Compare
 
 Flip **Compare** at the bottom of the menu's sidebar to split the screen: the game's own
@@ -281,7 +290,6 @@ assets/fonts/       Inter (SIL OFL 1.1)
 5. **M4** ReShade FX effects, tabbed menu, presets. *(done)*
 6. **M5** Depth buffer access, HUD boxes, anti-cheat guard. *(done, testing)*
 7. **M6** Design polish: themes, split-screen compare, cost meter, shader maker. *(in progress)*
-8. Node view for the shader maker.
 
 ## Anti-cheat
 

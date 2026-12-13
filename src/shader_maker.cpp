@@ -15,7 +15,8 @@
 namespace pupshade::maker {
 namespace {
 
-constexpr size_t kMaxBlocks = 32;
+constexpr size_t kMaxBlocks = 40;
+constexpr float kNodeGap = 230.0f;  // canvas spacing when a list becomes a graph
 constexpr std::string_view kRecipePrefix = "//@ ";
 
 // Shared pieces of every generated file. `px` is one pixel in uv units.
@@ -204,6 +205,97 @@ const std::vector<BlockDef>& definitions() {
        "const float depth = LinearDepth(uv);\n"
        "if (depth < 0.999)\n"
        "\tc = lerp(c, {Colour}, {Amount} * smoothstep(0.0, {Distance}, depth));"},
+      // Graph-only nodes: mixing pictures and masks that pick where effects land.
+      {"mix",
+       "Mix",
+       "Lays the Top picture over the Base, where the mask lets it.",
+       BlockKind::Colour,
+       {{"Mode", "Blend", Choice, 0.0f, 5.0f, 1.0f, {0.0f}, "Normal|Add|Screen|Multiply|Overlay|Soft light"},
+        {"Amount", "Amount", Slider, 0.0f, 1.0f, 0.0f, {1.0f}}},
+       "const float3 a = c;\n"
+       "const float3 b = $1;\n"
+       "float3 r = b;\n"
+       "if ({Mode} == 1) r = a + b;\n"
+       "else if ({Mode} == 2) r = 1.0 - (1.0 - a) * (1.0 - b);\n"
+       "else if ({Mode} == 3) r = a * b;\n"
+       "else if ({Mode} == 4) r = lerp(2.0 * a * b, 1.0 - 2.0 * (1.0 - a) * (1.0 - b), step(0.5, a));\n"
+       "else if ({Mode} == 5)\n"
+       "\tr = lerp(a - (1.0 - 2.0 * b) * a * (1.0 - a), a + (2.0 * b - 1.0) * (sqrt(saturate(a)) - a), "
+       "step(0.5, b));\n"
+       "c = lerp(a, r, saturate({Amount} * $2));",
+       {{"Base", PortKind::Picture}, {"Top", PortKind::Picture}, {"Mask", PortKind::Mask}}},
+      {"bright_mask",
+       "Brightness mask",
+       "Picks the bright or the dark parts.",
+       BlockKind::Colour,
+       {{"Low", "From", Slider, 0.0f, 1.0f, 0.0f, {0.6f}},
+        {"High", "To", Slider, 0.0f, 1.0f, 0.0f, {1.0f}},
+        {"Soft", "Softness", Slider, 0.001f, 0.5f, 0.0f, {0.1f}}},
+       "const float l = Luma($0);\n"
+       "m = smoothstep({Low} - {Soft}, {Low}, l) * (1.0 - smoothstep({High}, {High} + {Soft}, l));",
+       {{"Picture", PortKind::Picture}},
+       PortKind::Mask},
+      {"depth_mask",
+       "Depth mask",
+       "Picks a distance range.",
+       BlockKind::Depth,
+       {{"Near", "From", Slider, 0.0f, 0.3f, 0.0f, {0.03f}},
+        {"Far", "To", Slider, 0.0f, 1.0f, 0.0f, {1.0f}},
+        {"Soft", "Softness", Slider, 0.001f, 0.2f, 0.0f, {0.02f}}},
+       "const float d = LinearDepth(uv);\n"
+       "m = smoothstep({Near} - {Soft}, {Near}, d) * (1.0 - smoothstep({Far}, {Far} + {Soft}, d));",
+       {},
+       PortKind::Mask},
+      {"edge_mask",
+       "Edge mask",
+       "Picks outlines and fine detail.",
+       BlockKind::Sample,
+       {{"Threshold", "Threshold", Slider, 0.0f, 1.0f, 0.0f, {0.05f}},
+        {"Strength", "Strength", Slider, 1.0f, 30.0f, 0.0f, {10.0f}}},
+       "const float gx = Luma(tex2D(Back, uv + float2(px.x, 0.0)).rgb) - Luma(tex2D(Back, uv - float2(px.x, "
+       "0.0)).rgb);\n"
+       "const float gy = Luma(tex2D(Back, uv + float2(0.0, px.y)).rgb) - Luma(tex2D(Back, uv - float2(0.0, "
+       "px.y)).rgb);\n"
+       "m = saturate((length(float2(gx, gy)) - {Threshold}) * {Strength});",
+       {{"Picture", PortKind::Picture}},
+       PortKind::Mask},
+      {"radial_mask",
+       "Centre mask",
+       "Picks the middle of the screen.",
+       BlockKind::Colour,
+       {{"Size", "Size", Slider, 0.0f, 1.0f, 0.0f, {0.3f}},
+        {"Soft", "Softness", Slider, 0.01f, 1.0f, 0.0f, {0.3f}}},
+       "const float2 d = (uv - 0.5) * float2(BUFFER_WIDTH * BUFFER_RCP_HEIGHT, 1.0);\n"
+       "m = 1.0 - smoothstep({Size}, {Size} + {Soft}, length(d));",
+       {},
+       PortKind::Mask},
+      {"colour_mask",
+       "Colour mask",
+       "Picks one colour, like blood red or sky blue.",
+       BlockKind::Colour,
+       {{"Colour", "Colour", Colour, 0.0f, 1.0f, 0.0f, {0.7f, 0.1f, 0.1f}},
+        {"Range", "Range", Slider, 0.01f, 1.0f, 0.0f, {0.3f}}},
+       "m = 1.0 - smoothstep({Range}, {Range} + 0.1, distance($0, {Colour}));",
+       {{"Picture", PortKind::Picture}},
+       PortKind::Mask},
+      {"invert_mask",
+       "Invert mask",
+       "Swaps picked and not picked.",
+       BlockKind::Colour,
+       {},
+       "m = 1.0 - $0;",
+       {{"Mask", PortKind::Mask}},
+       PortKind::Mask},
+      {"combine_mask",
+       "Combine masks",
+       "Joins two masks.",
+       BlockKind::Colour,
+       {{"Mode", "Keep", Choice, 0.0f, 2.0f, 1.0f, {0.0f}, "Where both|Where either|Sum"}},
+       "if ({Mode} == 0) m = $0 * $1;\n"
+       "else if ({Mode} == 1) m = max($0, $1);\n"
+       "else m = saturate($0 + $1);",
+       {{"Mask A", PortKind::Mask}, {"Mask B", PortKind::Mask}},
+       PortKind::Mask},
   };
   return kBlocks;
 }
@@ -278,7 +370,10 @@ std::string toml_quote(std::string_view text) {
 /// The recipe as TOML, each line behind kRecipePrefix.
 std::string recipe_comment(const Recipe& recipe) {
   const std::string p(kRecipePrefix);
-  std::string out = p + "version = 1\n" + p + "name = " + toml_quote(recipe.name) + "\n";
+  // Version 2 adds graphs; lists stay version 1 so older PupShade builds can still open them.
+  std::string out =
+      std::format("{}version = {}\n{}name = {}\n", p, recipe.graph ? 2 : 1, p, toml_quote(recipe.name));
+  if (recipe.graph) out += p + "graph = true\n";
   for (const Block& block : recipe.blocks) {
     out += p + "[[blocks]]\n";
     out += p + "type = " + toml_quote(block.type) + "\n";
@@ -291,6 +386,14 @@ std::string recipe_comment(const Recipe& recipe) {
       out += "]";
     }
     out += "]\n";
+    if (recipe.graph) {
+      out += p + "inputs = [";
+      for (size_t i = 0; i < block.inputs.size(); ++i)
+        out += std::format("{}{}", i ? ", " : "", block.inputs[i]);
+      out += std::format("]\n{}pos = [{}, {}]\n", p,
+                         hlsl_float(std::isfinite(block.pos[0]) ? block.pos[0] : 0.0f),
+                         hlsl_float(std::isfinite(block.pos[1]) ? block.pos[1] : 0.0f));
+    }
   }
   return out;
 }
@@ -306,12 +409,39 @@ const BlockDef* find_block(std::string_view type) {
   return nullptr;
 }
 
+namespace {
+
+uint32_t next_id(const Recipe& recipe) {
+  uint32_t id = 0;
+  for (const Block& other : recipe.blocks) id = std::max(id, other.id + 1);
+  return id;
+}
+
+/// A graph always has one game and one output node, so the canvas can wire to them.
+void add_missing_io(Recipe& graph) {
+  for (const std::string_view type : {kGameType, kOutputType}) {
+    const bool found = std::ranges::any_of(graph.blocks, [&](const Block& b) { return b.type == type; });
+    if (found) continue;
+    Block node{std::string(type),
+               next_id(graph),
+               true,
+               {},
+               {},
+               {type == kGameType ? -kNodeGap : kNodeGap * 4, 0.0f}};
+    node.inputs.resize(input_kinds(node).size(), kUnlinked);
+    graph.blocks.push_back(std::move(node));
+  }
+}
+
+}  // namespace
+
 std::optional<Block> make_block(const Recipe& recipe, std::string_view type) {
   const BlockDef* def = find_block(type);
   if (def == nullptr) return std::nullopt;
   Block block;
   block.type = def->type;
-  for (const Block& other : recipe.blocks) block.id = std::max(block.id, other.id + 1);
+  block.id = next_id(recipe);
+  if (recipe.graph) block.inputs.assign(def->inputs.size(), kUnlinked);
   for (const ParamDef& param : def->params) {
     block.values.emplace_back(param.fallback.begin(),
                               param.fallback.begin() + static_cast<std::ptrdiff_t>(width(param)));
@@ -323,75 +453,346 @@ std::string uniform_name(const Block& block, const ParamDef& param) {
   return std::format("B{}_{}", block.id, param.key);
 }
 
+bool fits_list(const BlockDef& def) {
+  return def.output == PortKind::Picture && def.inputs.size() == 1 && def.inputs[0].kind == PortKind::Picture;
+}
+
+bool is_io(std::string_view type) { return type == kGameType || type == kOutputType; }
+
+std::vector<PortKind> input_kinds(const Block& block) {
+  if (block.type == kOutputType) return {PortKind::Picture};
+  std::vector<PortKind> kinds;
+  if (const BlockDef* def = find_block(block.type)) {
+    for (const Port& port : def->inputs) kinds.push_back(port.kind);
+  }
+  return kinds;
+}
+
+std::optional<PortKind> output_kind(const Block& block) {
+  if (block.type == kGameType) return PortKind::Picture;
+  const BlockDef* def = find_block(block.type);
+  return def != nullptr ? std::optional(def->output) : std::nullopt;
+}
+
+namespace {
+
+const Block* find_node(const Recipe& recipe, int64_t id) {
+  for (const Block& block : recipe.blocks) {
+    if (block.id == id) return &block;
+  }
+  return nullptr;
+}
+
+/// The node wired to `port` of `block`, if that is a real node of the right kind.
+const Block* linked(const Recipe& graph, const Block& block, size_t port) {
+  const std::vector<PortKind> kinds = input_kinds(block);
+  if (port >= kinds.size() || port >= block.inputs.size()) return nullptr;
+  const Block* from = find_node(graph, block.inputs[port]);
+  if (from == nullptr || from == &block || output_kind(*from) != kinds[port]) return nullptr;
+  return from;
+}
+
+}  // namespace
+
+Recipe to_graph(const Recipe& recipe) {
+  if (recipe.graph) return recipe;
+  Recipe graph{recipe.name, {}, true};
+  uint32_t next = 0;
+  for (const Block& block : recipe.blocks) next = std::max(next, block.id + 1);
+  Block game{std::string(kGameType), next, true, {}, {}, {0.0f, 0.0f}};
+  int32_t previous = static_cast<int32_t>(game.id);
+  graph.blocks.push_back(std::move(game));
+  float x = kNodeGap;
+  for (const Block& block : recipe.blocks) {
+    Block node = block;
+    node.inputs = {previous};
+    node.pos = {x, 0.0f};
+    x += kNodeGap;
+    previous = static_cast<int32_t>(node.id);
+    graph.blocks.push_back(std::move(node));
+  }
+  graph.blocks.push_back(Block{std::string(kOutputType), next + 1, true, {}, {previous}, {x, 0.0f}});
+  return graph;
+}
+
+std::optional<Recipe> to_list(const Recipe& graph) {
+  if (!graph.graph) return graph;
+  const Block* output = nullptr;
+  size_t games = 0;
+  for (const Block& block : graph.blocks) {
+    if (block.type == kOutputType) output = output == nullptr ? &block : nullptr;
+    games += block.type == kGameType;
+  }
+  if (output == nullptr || games != 1) return std::nullopt;
+  // Walk back from the output; every other node must be on that one line.
+  std::vector<Block> line;
+  const Block* at = linked(graph, *output, 0);
+  while (at != nullptr && at->type != kGameType) {
+    const BlockDef* def = find_block(at->type);
+    if (def == nullptr || !fits_list(*def) || line.size() > graph.blocks.size()) return std::nullopt;
+    line.push_back(*at);
+    at = linked(graph, *at, 0);
+  }
+  if (at == nullptr || line.size() + 2 != graph.blocks.size()) return std::nullopt;
+  Recipe list{graph.name, {}, false};
+  for (auto it = line.rbegin(); it != line.rend(); ++it) {
+    it->inputs.clear();
+    list.blocks.push_back(std::move(*it));
+  }
+  return list;
+}
+
+bool can_link(const Recipe& graph, uint32_t from, uint32_t to, size_t port) {
+  const Block* source = find_node(graph, from);
+  const Block* target = find_node(graph, to);
+  if (source == nullptr || target == nullptr || source == target) return false;
+  const std::vector<PortKind> kinds = input_kinds(*target);
+  if (port >= kinds.size() || output_kind(*source) != kinds[port]) return false;
+  // A loop would mean `to` already feeds `from`.
+  std::vector<const Block*> stack{source};
+  std::vector<uint32_t> seen;
+  while (!stack.empty()) {
+    const Block* node = stack.back();
+    stack.pop_back();
+    if (node == target) return false;
+    if (std::ranges::find(seen, node->id) != seen.end()) continue;
+    seen.push_back(node->id);
+    for (size_t p = 0; p < node->inputs.size(); ++p) {
+      if (const Block* up = linked(graph, *node, p)) stack.push_back(up);
+    }
+  }
+  return true;
+}
+
+namespace {
+
+/// Writes the HLSL for a graph. Nodes become local variables (n<id>) in pixel
+/// shaders. A node that reads neighbouring pixels (blur, glow, edges...) needs
+/// its input as a texture, so that input gets a pass of its own writing Tex<id>;
+/// everything else is computed inline in the pass that needs it.
+class GraphWriter {
+ public:
+  explicit GraphWriter(const Recipe& graph) : graph_(graph) {
+    for (const Block& block : graph_.blocks) {
+      if (block.type == kOutputType && output_ == nullptr) output_ = &block;
+    }
+    if (output_ != nullptr) visit(*output_);
+    for (const Block* node : order_) {
+      const BlockDef* def = find_block(node->type);
+      if (def == nullptr || !node->enabled) continue;
+      depth_ = depth_ || def->kind == BlockKind::Depth;
+      timer_ = timer_ || node->type == "grain";
+      if (def->kind == BlockKind::Sample && !def->inputs.empty()) {
+        if (const Block* source = resolve(input(*node, 0)); source != nullptr && source->type != kGameType) {
+          if (std::ranges::find(textures_, source) == textures_.end()) textures_.push_back(source);
+        }
+      }
+    }
+    // Textures are written in the order nodes run, so each pass's inputs exist.
+    std::vector<const Block*> sorted;
+    for (const Block* node : order_) {
+      if (std::ranges::find(textures_, node) != textures_.end()) sorted.push_back(node);
+    }
+    textures_ = std::move(sorted);
+  }
+
+  bool uses_depth() const { return depth_; }
+  bool uses_timer() const { return timer_; }
+  size_t pass_count() const { return textures_.size() + 1; }
+  /// The texture pass `index` renders to, or nullptr for the last pass (the screen).
+  const Block* pass_target(size_t index) const {
+    return index < textures_.size() ? textures_[index] : nullptr;
+  }
+
+  std::string textures() const {
+    std::string out;
+    for (const Block* node : textures_) {
+      out += std::format(
+          "\ttexture Tex{0} {{ Width = BUFFER_WIDTH; Height = BUFFER_HEIGHT; Format = RGBA16F; }};\n"
+          "\tsampler Tex{0}S {{ Texture = Tex{0}; }};\n"
+          "\tsampler Tex{0}P {{ Texture = Tex{0}; MinFilter = POINT; MagFilter = POINT; MipFilter = POINT; "
+          "}};\n",
+          node->id);
+    }
+    return out;
+  }
+
+  std::string pass(size_t index) const {
+    const Block* target = pass_target(index);
+    std::string out = std::format(
+        "\n\tfloat4 Pass{}PS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target\n\t{{\n"
+        "\t\tconst float2 px = float2(BUFFER_RCP_WIDTH, BUFFER_RCP_HEIGHT);\n"
+        "\t\tconst float3 game = tex2D(Back, uv).rgb;\n",
+        index);
+    std::vector<const Block*> nodes;
+    if (target != nullptr) {
+      collect(*target, target, nodes);
+    } else if (output_ != nullptr) {
+      collect(*output_, nullptr, nodes);
+    }
+    for (const Block* node : nodes) out += node_code(*node, target);
+    const std::string result =
+        target != nullptr ? var(*target) : expr(resolve(input(*output_, 0)), PortKind::Picture);
+    return out + std::format("\t\treturn float4({}, 1.0);\n\t}}\n", output_ != nullptr ? result : "game");
+  }
+
+ private:
+  /// The node wired to `port`, or nullptr. Links that would loop were dropped by visit().
+  const Block* input(const Block& node, size_t port) const {
+    const Block* from = linked(graph_, node, port);
+    if (from == nullptr) return nullptr;
+    return std::ranges::find(cut_, std::pair{node.id, port}) != cut_.end() ? nullptr : from;
+  }
+
+  /// Depth-first from the output: records run order, and cuts any link that closes a loop.
+  void visit(const Block& node) {
+    visiting_.push_back(node.id);
+    for (size_t p = 0; p < node.inputs.size(); ++p) {
+      const Block* from = linked(graph_, node, p);
+      if (from == nullptr) continue;
+      if (std::ranges::find(visiting_, from->id) != visiting_.end()) {
+        cut_.emplace_back(node.id, p);
+      } else if (std::ranges::find(order_, from) == order_.end()) {
+        visit(*from);
+      }
+    }
+    visiting_.pop_back();
+    order_.push_back(&node);
+  }
+
+  /// Skips switched-off nodes: they pass their first input of the same kind through.
+  const Block* resolve(const Block* node) const {
+    while (node != nullptr && !node->enabled && !is_io(node->type)) {
+      const std::optional<PortKind> kind = output_kind(*node);
+      const std::vector<PortKind> kinds = input_kinds(*node);
+      const auto port = std::ranges::find(kinds, kind);
+      node = port == kinds.end() ? nullptr : input(*node, static_cast<size_t>(port - kinds.begin()));
+    }
+    return node;
+  }
+
+  static std::string var(const Block& node) { return std::format("n{}", node.id); }
+
+  /// The HLSL for a value: a node's variable, or what an unlinked input means.
+  static std::string expr(const Block* node, PortKind kind) {
+    if (node == nullptr) return kind == PortKind::Picture ? "game" : "1.0";
+    if (node->type == kGameType) return "game";
+    return var(*node);
+  }
+
+  /// Nodes the pass needs, inputs first. Texture nodes other than the target are read, not computed.
+  void collect(const Block& node, const Block* target, std::vector<const Block*>& out) const {
+    for (size_t p = 0; p < node.inputs.size(); ++p) {
+      const Block* from = resolve(input(node, p));
+      if (from == nullptr || from->type == kGameType || std::ranges::find(out, from) != out.end()) continue;
+      const bool texture = std::ranges::find(textures_, from) != textures_.end();
+      if (!texture || from == target) collect(*from, target, out);
+      if (std::ranges::find(out, from) == out.end()) out.push_back(from);
+    }
+    if (&node == target && std::ranges::find(out, &node) == out.end()) out.push_back(&node);
+  }
+
+  std::string node_code(const Block& node, const Block* target) const {
+    if (node.type == kOutputType) return {};
+    const BlockDef* def = find_block(node.type);
+    if (def == nullptr) return {};
+    const bool picture = def->output == PortKind::Picture;
+    const char* type = picture ? "float3" : "float";
+    const bool texture = std::ranges::find(textures_, &node) != textures_.end();
+    if (texture && &node != target) {
+      return std::format("\t\tconst float3 {} = tex2D(Tex{}S, uv).rgb;\n", var(node), node.id);
+    }
+    std::string code = replace_params(*def, node);
+    for (size_t p = 0; p < def->inputs.size(); ++p) {
+      replace_all(code, std::format("${}", p), expr(resolve(input(node, p)), def->inputs[p].kind));
+    }
+    std::string start;
+    if (def->kind == BlockKind::Sample && !def->inputs.empty()) {
+      // Reads neighbours of its input: the game's picture, or the texture its input was written to.
+      const Block* source = resolve(input(node, 0));
+      const std::string sampler =
+          source == nullptr || source->type == kGameType ? "Back" : std::format("Tex{}S", source->id);
+      const std::string point =
+          source == nullptr || source->type == kGameType ? "BackPoint" : std::format("Tex{}P", source->id);
+      replace_all(code, "BackPoint", "\x01");
+      replace_all(code, "Back", sampler);
+      replace_all(code, "\x01", point);
+      if (picture) start = std::format("float3 c = tex2D({}, uv).rgb;", sampler);
+    } else if (picture) {
+      start = std::format("float3 c = {};",
+                          def->inputs.empty() ? "game" : expr(resolve(input(node, 0)), PortKind::Picture));
+    }
+    if (!picture) start = "float m = 1.0;";
+    return std::format("\t\t// {}\n\t\t{} {};\n\t\t{{\n\t\t\t{}\n{}\t\t\t{} = {};\n\t\t}}\n", def->name, type,
+                       var(node), start, indent(code, "\t\t\t"), var(node), picture ? "c" : "m");
+  }
+
+  static void replace_all(std::string& text, std::string_view from, std::string_view to) {
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+      text.replace(at, from.size(), to);
+    }
+  }
+
+  const Recipe& graph_;
+  const Block* output_ = nullptr;
+  std::vector<const Block*> order_;
+  std::vector<uint32_t> visiting_;
+  std::vector<std::pair<uint32_t, size_t>> cut_;
+  std::vector<const Block*> textures_;
+  bool depth_ = false;
+  bool timer_ = false;
+};
+
+}  // namespace
+
 std::string generate(const Recipe& recipe) {
   const std::string name =
       clean_name(recipe.name).empty() ? std::string("My shader") : clean_name(recipe.name);
   std::string out = std::format(
       "// {} - made with the PupShade shader maker. Open it in the menu's Create tab to edit.\n"
-      "// The //@ lines below are the block list the maker reads back; the shader ignores them.\n",
+      "// The //@ lines below are the recipe the maker reads back; the shader ignores them.\n",
       name);
   out += recipe_comment(recipe);
 
-  // Which blocks run, and what the file needs for them.
-  std::vector<std::pair<const BlockDef*, const Block*>> active;
-  bool depth = false;
-  bool timer = false;
+  const Recipe graph = to_graph(recipe);
+  const GraphWriter writer(graph);
+  out += "\n";
+  if (writer.uses_depth()) out += kDepthHelpers;
+  // Uniforms: one group per node, labelled so the menu reads "2. Tint: Strength".
+  size_t number = 0;
   for (const Block& block : recipe.blocks) {
     const BlockDef* def = find_block(block.type);
-    if (def == nullptr || !block.enabled) continue;
-    active.emplace_back(def, &block);
-    depth = depth || def->kind == BlockKind::Depth;
-    timer = timer || block.type == "grain";
-  }
-
-  out += "\n";
-  if (depth) out += kDepthHelpers;
-  // Uniforms: one group per block, labelled so the menu reads "2. Tint: Strength".
-  for (size_t i = 0; i < recipe.blocks.size(); ++i) {
-    const Block& block = recipe.blocks[i];
-    const BlockDef* def = find_block(block.type);
     if (def == nullptr) continue;
+    ++number;
     for (size_t p = 0; p < def->params.size(); ++p) {
       const ParamDef& param = def->params[p];
-      const std::string label = hlsl_string(std::format("{}. {}: {}", i + 1, def->name, param.label));
+      const std::string label = hlsl_string(std::format("{}. {}: {}", number, def->name, param.label));
+      const std::vector<float> value = value_of(block, p, param);
       if (param.kind == ParamKind::Colour) {
         out += std::format("uniform float3 {} < ui_type = \"color\"; ui_label = {}; > = {};\n",
-                           uniform_name(block, param), label, hlsl_value(value_of(block, p, param)));
+                           uniform_name(block, param), label, hlsl_value(value));
+      } else if (param.kind == ParamKind::Choice) {
+        std::string items;
+        for (const char c : std::string_view(param.items != nullptr ? param.items : "")) {
+          items += c == '|' ? std::string("\\0") : std::string(1, c);
+        }
+        out += std::format(
+            "uniform int {} < ui_type = \"combo\"; ui_items = \"{}\\0\"; ui_label = {}; > = {};\n",
+            uniform_name(block, param), items, label, static_cast<int>(std::lround(value[0])));
       } else {
         out += std::format(
             "uniform float {} < ui_type = \"slider\"; ui_min = {}; ui_max = {}; ui_step = {}; ui_label = {}; "
             "> = {};\n",
             uniform_name(block, param), hlsl_float(param.min), hlsl_float(param.max),
             hlsl_float(param.step > 0.0f ? param.step : (param.max - param.min) / 100.0f), label,
-            hlsl_value(value_of(block, p, param)));
+            hlsl_value(value));
       }
     }
   }
-  if (timer) out += "uniform float Timer < source = \"timer\"; >;\n";
+  if (writer.uses_timer()) out += "uniform float Timer < source = \"timer\"; >;\n";
   out += kHeader;
-
-  // Passes: a block that reads neighbours needs the picture as it is after the
-  // blocks before it, so it starts a new pass. Colour blocks share one.
-  std::vector<std::vector<std::pair<const BlockDef*, const Block*>>> passes;
-  for (const auto& item : active) {
-    if (passes.empty() || (item.first->kind == BlockKind::Sample && !passes.back().empty()))
-      passes.emplace_back();
-    passes.back().push_back(item);
-  }
-  if (passes.empty()) passes.emplace_back();  // nothing on: one pass that leaves the picture alone
-  for (size_t p = 0; p < passes.size(); ++p) {
-    out += std::format(
-        "\n\tfloat3 Pass{}PS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target\n\t{{\n"
-        "\t\tconst float2 px = float2(BUFFER_RCP_WIDTH, BUFFER_RCP_HEIGHT);\n"
-        "\t\tfloat3 c = tex2D(Back, uv).rgb;\n",
-        p);
-    for (const auto& [def, block] : passes[p]) {
-      out += std::format("\t\t// {}\n\t\t{{\n", def->name);
-      out += indent(replace_params(*def, *block), "\t\t\t");
-      out += "\t\t}\n";
-    }
-    out += "\t\treturn c;\n\t}\n";
-  }
+  out += writer.textures();
+  for (size_t p = 0; p < writer.pass_count(); ++p) out += writer.pass(p);
   out += "}\n\n";
 
   std::string technique = "PupMaker_";
@@ -399,11 +800,12 @@ std::string generate(const Recipe& recipe) {
   out += std::format(
       "technique {} < ui_label = {}; ui_tooltip = \"Made with the PupShade shader maker.\"; >\n{{\n",
       technique, hlsl_string(name));
-  for (size_t p = 0; p < passes.size(); ++p) {
+  for (size_t p = 0; p < writer.pass_count(); ++p) {
+    const Block* target = writer.pass_target(p);
     out += std::format(
         "\tpass\n\t{{\n\t\tVertexShader = PupMaker::FullscreenVS;\n\t\tPixelShader = "
-        "PupMaker::Pass{}PS;\n\t}}\n",
-        p);
+        "PupMaker::Pass{}PS;\n{}\t}}\n",
+        p, target != nullptr ? std::format("\t\tRenderTarget = PupMaker::Tex{};\n", target->id) : "");
   }
   out += "}\n";
   return out;
@@ -430,9 +832,11 @@ std::optional<Recipe> parse(std::string_view fx_text) {
   } catch (const toml::parse_error&) {
     return std::nullopt;  // hand-edited into something else: not ours to open
   }
-  if (root["version"].value<int64_t>() != 1) return std::nullopt;
+  const std::optional<int64_t> version = root["version"].value<int64_t>();
+  if (version != 1 && version != 2) return std::nullopt;
   Recipe recipe;
   recipe.name = root["name"].value_or(std::string());
+  recipe.graph = *version == 2 && root["graph"].value_or(false);
   const toml::array* list = root["blocks"].as_array();
   if (list == nullptr) return recipe;
   for (const toml::node& node : *list) {
@@ -441,7 +845,10 @@ std::optional<Recipe> parse(std::string_view fx_text) {
     Block block;
     block.type = (*entry)["type"].value_or(std::string());
     const BlockDef* def = find_block(block.type);
-    if (def == nullptr) continue;  // a block from a newer PupShade: skip it, keep the rest
+    const bool io = recipe.graph && is_io(block.type);
+    // A block from a newer PupShade is skipped (the rest still opens). Lists hold no io nodes.
+    if (def == nullptr && !io) continue;
+    if (!recipe.graph && !fits_list(*def)) continue;
     block.id = static_cast<uint32_t>(std::clamp<int64_t>((*entry)["id"].value_or(int64_t{0}), 0, 9999));
     block.enabled = (*entry)["enabled"].value_or(true);
     if (const toml::array* values = (*entry)["values"].as_array()) {
@@ -455,13 +862,31 @@ std::optional<Recipe> parse(std::string_view fx_text) {
     }
     // Normalise to the definition, so later code can index values freely.
     std::vector<std::vector<float>> clean;
-    for (size_t p = 0; p < def->params.size(); ++p) clean.push_back(value_of(block, p, def->params[p]));
+    for (size_t p = 0; def != nullptr && p < def->params.size(); ++p) {
+      clean.push_back(value_of(block, p, def->params[p]));
+    }
     block.values = std::move(clean);
+    if (recipe.graph) {
+      if (const toml::array* inputs = (*entry)["inputs"].as_array()) {
+        for (const toml::node& v : *inputs) {
+          block.inputs.push_back(
+              static_cast<int32_t>(std::clamp<int64_t>(v.value_or(int64_t{kUnlinked}), -1, 9999)));
+        }
+      }
+      block.inputs.resize(input_kinds(block).size(), kUnlinked);
+      if (const toml::array* pos = (*entry)["pos"].as_array(); pos != nullptr && pos->size() == 2) {
+        for (size_t i = 0; i < 2; ++i) {
+          const double v = (*pos)[i].value_or(0.0);
+          block.pos[i] = std::isfinite(v) ? static_cast<float>(std::clamp(v, -1e5, 1e5)) : 0.0f;
+        }
+      }
+    }
     const bool taken = std::any_of(recipe.blocks.begin(), recipe.blocks.end(),
                                    [&](const Block& other) { return other.id == block.id; });
-    if (taken) block.id = make_block(recipe, block.type)->id;
+    if (taken) block.id = next_id(recipe);  // hand-edited duplicate: its links are lost
     recipe.blocks.push_back(std::move(block));
   }
+  if (recipe.graph) add_missing_io(recipe);
   return recipe;
 }
 
