@@ -70,6 +70,11 @@ struct Theme {
 /// Applies the theme to ImGui's style. Call after the context is created.
 void apply_style(const Theme& theme);
 
+/// The menu's colour themes, in the order the picker shows them.
+inline constexpr std::array<const char*, 4> kThemeNames{"pink", "midnight", "mint", "mono"};
+/// Sets every colour of `theme` for `name` (one of kThemeNames; anything else is pink).
+void set_palette(Theme& theme, std::string_view name);
+
 /// The two keys the menu can rebind.
 enum class Hotkey : uint8_t { None, Menu, Effects };
 
@@ -141,6 +146,8 @@ struct MenuModel {
   settings::DepthSettings depth;
   /// Boxes effects skip; the owner applies changes.
   settings::HudSettings hud;
+  /// Colour theme name (kThemeNames); the owner applies a change.
+  std::string theme = "pink";
   /// Split-screen compare: the game's own picture left of the line.
   bool compare = false;
   float compare_split = 0.5f;

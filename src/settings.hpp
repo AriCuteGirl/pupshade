@@ -130,6 +130,12 @@ std::vector<std::string> list_presets();
 std::string load_preset(std::string_view name, FxSettings& out);
 std::string save_preset(std::string_view name, const FxSettings& fx);
 
+/// The menu's colour theme, shared by every game ($XDG_CONFIG_HOME/pupshade/menu.toml).
+/// Unknown or missing names read as "pink".
+std::string load_menu_theme();
+/// Returns an error message, or empty.
+std::string save_menu_theme(std::string_view name);
+
 /// $XDG_CONFIG_HOME/pupshade, or ~/.config/pupshade; empty if neither is known.
 std::filesystem::path config_dir();
 

@@ -132,6 +132,12 @@ which one it found. To check it, add **Depth View** from the PupShade pack: near
 should be dark and far things bright. If it looks inverted or flipped, switch
 *Reversed* or *Upside down* (these are ReShade's `RESHADE_DEPTH_INPUT_*` settings).
 
+### Menu colours
+
+**Settings > Menu colours** switches the menu between Pink, Midnight, Mint and Mono. The
+choice is shared by every game (`~/.config/pupshade/menu.toml`). The Effects tab also shows
+what each shader costs on the GPU, and PupShade's total.
+
 ### Compare
 
 Flip **Compare** at the bottom of the menu's sidebar to split the screen: the game's own

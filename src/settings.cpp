@@ -506,6 +506,29 @@ bool normalize(HudBox& box) {
   return box.right - box.left > 0.001f && box.bottom - box.top > 0.001f;
 }
 
+std::string load_menu_theme() {
+  const std::filesystem::path dir = config_dir();
+  if (dir.empty()) return "pink";
+  std::string text;
+  bool missing = false;
+  if (!read_small_file(dir / "menu.toml", text, missing).empty() || missing) return "pink";
+  try {
+    const toml::table root = toml::parse(text);
+    if (const std::optional<std::string> name = root["theme"].value<std::string>()) return *name;
+  } catch (const toml::parse_error&) {
+    // A broken file only loses the theme; the menu still opens, in pink.
+  }
+  return "pink";
+}
+
+std::string save_menu_theme(std::string_view name) {
+  const std::filesystem::path dir = config_dir();
+  if (dir.empty()) return "neither XDG_CONFIG_HOME nor HOME is set";
+  return write_atomic(dir / "menu.toml",
+                      std::format("# PupShade menu, shared by every game. Saved by the menu.\ntheme = {}\n",
+                                  toml_string(name)));
+}
+
 std::filesystem::path config_dir() {
   // Only absolute XDG paths count (XDG Base Directory spec).
   if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] == '/') {

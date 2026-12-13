@@ -1394,6 +1394,48 @@ bool switch_row(const Theme& theme, const MenuModel& model, const Card& card, fl
   return toggled;
 }
 
+void theme_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##theme_card");
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Menu colours");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small, "Shared by every game.");
+  ImGui::Dummy({0, theme.px(theme.space_s)});
+  constexpr const char* kLabels[] = {"Pink", "Midnight", "Mint", "Mono"};
+  const float column = card.inner_width() / static_cast<float>(kThemeNames.size());
+  const float left = ImGui::GetCursorPosX();
+  const float swatch = theme.px(34.0f);
+  for (size_t i = 0; i < kThemeNames.size(); ++i) {
+    if (i > 0) ImGui::SameLine(left + column * static_cast<float>(i));
+    Theme sample;
+    set_palette(sample, kThemeNames[i]);
+    const bool selected = model.theme == kThemeNames[i];
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::BeginGroup();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("##swatch", {column - theme.px(theme.space_s), swatch + theme.px(26.0f)})) {
+      model.theme = kThemeNames[i];
+    }
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    // A little window: the theme's glass with its accent as a pill.
+    const ImVec2 c{pos.x + swatch * 0.5f + theme.px(2.0f), pos.y + swatch * 0.5f + theme.px(2.0f)};
+    ImVec4 glass = sample.glass;
+    glass.w = 1.0f;
+    draw->AddCircleFilled(c, swatch * 0.5f, theme.u32(glass));
+    draw->AddCircleFilled(c, swatch * 0.26f, theme.u32(sample.accent));
+    if (selected || hot) {
+      draw->AddCircle(c, swatch * 0.5f + theme.px(3.0f),
+                      theme.u32(selected ? theme.accent : theme.control_hover), 0, theme.px(2.0f));
+    }
+    ImGui::PushFont(selected ? model.semibold : model.regular, theme.px(theme.font_small));
+    draw->AddText({pos.x, pos.y + swatch + theme.px(8.0f)},
+                  theme.u32(selected ? theme.text : theme.text_muted), kLabels[i]);
+    ImGui::PopFont();
+    ImGui::EndGroup();
+    ImGui::PopID();
+  }
+}
+
 void depth_card(const Theme& theme, MenuModel& model) {
   Card card(theme, "##depth_card");
   const float left = ImGui::GetCursorPosX();
@@ -1420,6 +1462,7 @@ void depth_card(const Theme& theme, MenuModel& model) {
 void settings_tab(const Theme& theme, MenuModel& model) {
   tab_header(theme, model, "Settings", "Performance, depth and where PupShade looks for shaders.");
   stats_card(theme, model);
+  theme_card(theme, model);
   depth_card(theme, model);
   Card card(theme, "##folders_card");
   const float width = card.inner_width();
@@ -1524,6 +1567,76 @@ void draw_paw(ImDrawList* draw_list, ImVec2 center, float size, ImU32 colour) {
   for (const ImVec2& toe : toes) {
     draw_list->AddCircleFilled({center.x + toe.x * size, center.y + toe.y * size}, size * 0.13f, colour);
   }
+}
+
+namespace {
+
+ImVec4 hex(uint32_t rgb, float alpha = 1.0f) {
+  return {static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+          static_cast<float>(rgb & 0xFF) / 255.0f, alpha};
+}
+
+/// The colours that change between themes; the rest (cards, dividers,
+/// shadows, title-bar dots) are white/black tints that suit all of them.
+struct Palette {
+  ImVec4 glass;
+  ImVec4 popup;
+  ImVec4 text;
+  ImVec4 text_muted;
+  uint32_t accent;
+  uint32_t accent_hover;
+  uint32_t accent_active;
+  uint32_t on_accent;
+};
+
+Palette palette_for(std::string_view name) {
+  if (name == "midnight") {  // deep indigo glass, periwinkle accent
+    return {{0.071f, 0.078f, 0.149f, 0.82f},
+            {0.090f, 0.098f, 0.180f, 0.985f},
+            hex(0xEEF0FF),
+            hex(0xA9AECF),
+            0x8B9CFF,
+            0xA6B3FF,
+            0x7183F0,
+            0x0E1233};
+  }
+  if (name == "mint") {  // green-black glass, fresh mint accent
+    return {{0.063f, 0.106f, 0.098f, 0.80f},
+            {0.078f, 0.129f, 0.118f, 0.985f},
+            hex(0xEFFAF6),
+            hex(0xA7C4BB),
+            0x6EE7B7,
+            0x8CF0C8,
+            0x4FD39F,
+            0x06281C};
+  }
+  if (name == "mono") {  // neutral graphite, silver accent (white knobs stay visible)
+    return {{0.086f, 0.086f, 0.094f, 0.82f},
+            {0.106f, 0.106f, 0.114f, 0.985f},
+            hex(0xF4F4F5),
+            hex(0xA1A1AA),
+            0xBDBDC4,
+            0xD4D4D8,
+            0xA6A6AE,
+            0x18181B};
+  }
+  const Theme pink;  // the defaults are the pink theme
+  return {pink.glass, pink.popup, pink.text, pink.text_muted, 0xFF7EB6, 0xFF98C6, 0xF0609F, 0x2A0F1E};
+}
+
+}  // namespace
+
+void set_palette(Theme& theme, std::string_view name) {
+  const Palette p = palette_for(name);
+  theme.glass = p.glass;
+  theme.popup = p.popup;
+  theme.text = p.text;
+  theme.text_muted = p.text_muted;
+  theme.accent = hex(p.accent);
+  theme.accent_hover = hex(p.accent_hover);
+  theme.accent_active = hex(p.accent_active);
+  theme.accent_soft = hex(p.accent, 0.20f);
+  theme.on_accent = hex(p.on_accent);
 }
 
 void apply_style(const Theme& theme) {

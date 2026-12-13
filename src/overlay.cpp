@@ -133,6 +133,8 @@ std::unique_ptr<Overlay> Overlay::create(DeviceData& device, VkQueue queue, uint
   io.DisplaySize = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
 
   overlay->theme_.scale = std::clamp(static_cast<float>(extent.height) / 1080.0f, 0.9f, 2.5f);
+  overlay->model_.theme = settings::load_menu_theme();
+  ui::set_palette(overlay->theme_, overlay->model_.theme);
   ui::apply_style(overlay->theme_);
   overlay->model_.regular = add_font(fonts::inter_regular());
   overlay->model_.semibold = add_font(fonts::inter_semibold());
@@ -276,6 +278,7 @@ bool Overlay::build(const FrameState& frame) {
   model.effects = runtime.effects_enabled.load();
   model.compare = runtime.compare.load();
   model.timings = runtime.timings();
+  const std::string theme_before = model.theme;
   model.compare_split = runtime.compare_split.load();
   model.clarity = runtime.clarity.load();
   model.depth = runtime.depth_settings();
@@ -305,6 +308,14 @@ bool Overlay::build(const FrameState& frame) {
   ui::draw_menu(theme_, model);
   ImGui::Render();
 
+  if (model.theme != theme_before) {
+    // Next frame draws in the new colours; the choice is shared by every game.
+    ui::set_palette(theme_, model.theme);
+    ui::apply_style(theme_);
+    if (const std::string error = settings::save_menu_theme(model.theme); !error.empty()) {
+      log::error("menu theme: cannot save: {}", error);
+    }
+  }
   runtime.compare = model.compare && !model.hud_editing;
   runtime.compare_split = model.compare_split;
   if (model.effects != runtime.effects_enabled.load()) {
