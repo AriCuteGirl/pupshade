@@ -33,6 +33,10 @@ struct InstanceData {
   PFN_vkGetPhysicalDeviceMemoryProperties get_memory_properties = nullptr;
   PFN_vkGetPhysicalDeviceQueueFamilyProperties get_queue_family_properties = nullptr;
   PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get_surface_capabilities = nullptr;
+  PFN_vkGetPhysicalDeviceProperties get_properties = nullptr;
+  PFN_vkGetPhysicalDeviceFormatProperties get_format_properties = nullptr;
+  /// VkApplicationInfo::apiVersion the game asked for (1.0 when it gave none).
+  uint32_t api_version = VK_API_VERSION_1_0;
 
   /// X11 window behind each Xlib/XCB surface, so the menu can read the
   /// pointer relative to the game window. Guarded by surface_mutex.
@@ -71,6 +75,9 @@ struct DeviceData {
   PFN_vkSetDeviceLoaderData set_loader_data = nullptr;
   DeviceDispatch vk;
   VkPhysicalDeviceMemoryProperties memory_properties{};
+  VkPhysicalDeviceProperties properties{};
+  /// Vulkan version usable on this device: the lower of the game's and the driver's.
+  uint32_t api_version = VK_API_VERSION_1_0;
   std::vector<VkQueueFamilyProperties> queue_families;
 
   std::mutex queue_mutex;

@@ -5,6 +5,7 @@
 // makes the present wait for it. In helper processes (gamescope, Wine helpers)
 // or with effects off and the menu closed, presents pass straight through.
 
+#include <algorithm>
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
@@ -78,6 +79,13 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* create
   // Null unless the game enabled VK_KHR_surface on this instance.
   data->get_surface_capabilities = load<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
       next_gipa, *instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+  data->get_properties =
+      load<PFN_vkGetPhysicalDeviceProperties>(next_gipa, *instance, "vkGetPhysicalDeviceProperties");
+  data->get_format_properties = load<PFN_vkGetPhysicalDeviceFormatProperties>(
+      next_gipa, *instance, "vkGetPhysicalDeviceFormatProperties");
+  if (create_info->pApplicationInfo != nullptr && create_info->pApplicationInfo->apiVersion != 0) {
+    data->api_version = create_info->pApplicationInfo->apiVersion;
+  }
   instances().add(dispatch_key(*instance), std::move(data));
 
   Runtime& runtime = Runtime::get();
@@ -209,6 +217,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
   data->set_loader_data = loader_data != nullptr ? loader_data->u.pfnSetDeviceLoaderData : nullptr;
   data->vk.load(next_gdpa, *device);
   instance->get_memory_properties(physical_device, &data->memory_properties);
+  instance->get_properties(physical_device, &data->properties);
+  data->api_version = std::min(instance->api_version, data->properties.apiVersion);
   uint32_t family_count = 0;
   instance->get_queue_family_properties(physical_device, &family_count, nullptr);
   data->queue_families.resize(family_count);

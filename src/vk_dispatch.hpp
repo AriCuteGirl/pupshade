@@ -61,7 +61,17 @@ namespace pupshade {
   X(DestroyFence)                    \
   X(WaitForFences)                   \
   X(ResetFences)                     \
-  X(ResetCommandBuffer)
+  X(ResetCommandBuffer)              \
+  X(CreateBuffer)                    \
+  X(DestroyBuffer)                   \
+  X(GetBufferMemoryRequirements)     \
+  X(BindBufferMemory)                \
+  X(MapMemory)                       \
+  X(UnmapMemory)                     \
+  X(CmdUpdateBuffer)                 \
+  X(CmdCopyBufferToImage)            \
+  X(CmdBlitImage)                    \
+  X(CmdClearColorImage)
 
 /// Function pointers of the next layer for one device. A pointer is null when
 /// the driver does not expose it (e.g. swapchain functions without

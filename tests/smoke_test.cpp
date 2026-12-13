@@ -12,7 +12,9 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <cstdio>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -23,6 +25,8 @@
 #include <vector>
 
 namespace {
+
+bool until_met = false;
 
 void check(VkResult result, const char* what) {
   if (result != VK_SUCCESS) {
@@ -62,7 +66,8 @@ std::string read_file(const std::string& path) {
 
 /// Creates an instance, a device and a headless swapchain, then presents
 /// `frames` frames that are only transitioned to PRESENT_SRC.
-void render_frames(int frames) {
+/// Renders `frames` frames; with `until`, keeps going (up to 20 s) until it returns true, then 3 more.
+void render_frames(int frames, const std::function<bool()>& until = nullptr) {
   const bool validate = has_layer("VK_LAYER_KHRONOS_validation");
   std::vector<const char*> layers;
   std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME,
@@ -190,7 +195,13 @@ void render_frames(int frames) {
   VkSemaphore rendered = VK_NULL_HANDLE;
   check(vkCreateSemaphore(device, &semaphore_info, nullptr, &rendered), "vkCreateSemaphore");
 
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
   for (int frame = 0; frame < frames; ++frame) {
+    if (until && frame == frames - 1 && !until() && std::chrono::steady_clock::now() < deadline) {
+      frames += 1;  // not there yet: one more frame
+    } else if (until && frame == frames - 1 && frames < 10000 && until()) {
+      until_met = true;
+    }
     uint32_t index = 0;
     check(vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, VK_NULL_HANDLE, acquired, &index), "acquire");
     check(vkWaitForFences(device, 1, &acquired, VK_TRUE, UINT64_MAX), "wait for acquire");
@@ -252,9 +263,11 @@ int main(int argc, char** argv) {
   const std::string layer_name = argv[1];
   const fs::path manifest = argv[2];
   const fs::path work_dir = argv[3];
-  // "active": effect only; "menu": effect plus the in-game menu; else dormant.
+  // "active": effect only; "menu": effect plus the in-game menu; "fx": ReShade FX
+  // effects from PUPSHADE_FX; else dormant.
   const bool expect_menu = std::strcmp(argv[4], "menu") == 0;
-  const bool expect_active = expect_menu || std::strcmp(argv[4], "active") == 0;
+  const bool expect_fx = std::strcmp(argv[4], "fx") == 0;
+  const bool expect_active = expect_menu || expect_fx || std::strcmp(argv[4], "active") == 0;
 
   bool listed = false;
   try {
@@ -266,7 +279,12 @@ int main(int argc, char** argv) {
       throw std::runtime_error("setenv XDG_DATA_HOME failed");
     }
     listed = has_layer(layer_name.c_str());
-    render_frames(3);
+    if (expect_fx) {
+      const fs::path log_path = work_dir / "pupshade.log";
+      render_frames(3, [&] { return read_file(log_path.string()).find("fx chain ready") != std::string::npos; });
+    } else {
+      render_frames(3);
+    }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: %s\n", e.what());
     return 1;
@@ -290,9 +308,16 @@ int main(int argc, char** argv) {
     expect(log.find("swapchain created 64x64") != std::string::npos, "layer sees swapchain creation");
     expect(log.find("first frame presented") != std::string::npos, "layer sees the first present");
     expect(log.find("effect ready: ") != std::string::npos, "effect pass is built and used");
-    expect(log.find("device destroyed after 3 presented frames") != std::string::npos, "layer counts frames");
+    if (!expect_fx) {
+      expect(log.find("device destroyed after 3 presented frames") != std::string::npos, "layer counts frames");
+    }
     expect(log.find("[pupshade error]") == std::string::npos, "layer logs no errors");
     expect(expect_menu == (log.find("menu ready") != std::string::npos), "menu is built only when open");
+    if (expect_fx) {
+      expect(until_met, "fx chain finished loading");
+      expect(log.find("fx chain ready: 4 effects, 4 techniques, 1 failed") != std::string::npos,
+             "four test effects load, the broken one is reported");
+    }
   } else {
     expect(!activated, "layer stays dormant");
   }

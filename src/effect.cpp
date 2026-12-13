@@ -5,6 +5,7 @@
 #include "dispatch.hpp"
 #include "log.hpp"
 #include "overlay.hpp"
+#include "process.hpp"
 #include "runtime.hpp"
 // SPIR-V generated at build time from src/shaders by glslangValidator.
 #include "clarity_frag.h"
@@ -19,17 +20,6 @@ bool succeeded(VkResult result, const char* what) {
     return false;
   }
   return true;
-}
-
-/// Picks device-local memory when available, else any type the image allows.
-std::optional<uint32_t> find_memory_type(const VkPhysicalDeviceMemoryProperties& props, uint32_t allowed) {
-  std::optional<uint32_t> fallback;
-  for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
-    if ((allowed & (1u << i)) == 0) continue;
-    if (props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) return i;
-    if (!fallback) fallback = i;
-  }
-  return fallback;
 }
 
 VkImageMemoryBarrier image_barrier(VkImage image, VkImageLayout from, VkImageLayout to,
@@ -74,7 +64,8 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
   for (uint32_t i = 0; i < image_count; ++i) {
     effect->frames_[i].swapchain_image = images[i];
   }
-  if (!effect->create_shared(info.format, info.extent)) {
+  effect->chain_ = fx::FxChain::create(device, info.format, info.extent);
+  if (effect->chain_ == nullptr || !effect->create_shared(info.format, info.extent)) {
     return nullptr;
   }
   for (Frame& frame : effect->frames_) {
@@ -83,6 +74,10 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
     }
   }
   log::info("effect ready: {} images, {}x{}", image_count, info.extent.width, info.extent.height);
+  // ReShadeFX emits SPIR-V 1.3, which needs Vulkan 1.1 (every DXVK/VKD3D game has it).
+  effect->fx_supported_ = device.api_version >= VK_API_VERSION_1_1;
+  if (!effect->fx_supported_) log::warn("fx: the game uses Vulkan 1.0; ReShade FX effects are off");
+  effect->start_fx_load();
   return effect;
 }
 
@@ -174,13 +169,12 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
     return false;
   }
 
-  const auto frame_count = static_cast<uint32_t>(frames_.size());
-  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, frame_count};
+  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
   const VkDescriptorPoolCreateInfo pool_info{
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .maxSets = frame_count,
+      .maxSets = 1,
       .poolSizeCount = 1,
       .pPoolSizes = &pool_size,
   };
@@ -188,6 +182,31 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
                  "create descriptor pool")) {
     return false;
   }
+  const VkDescriptorSetAllocateInfo set_info{
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      .pNext = nullptr,
+      .descriptorPool = descriptor_pool_,
+      .descriptorSetCount = 1,
+      .pSetLayouts = &set_layout_,
+  };
+  if (!succeeded(vk.AllocateDescriptorSets(dev, &set_info, &descriptor_set_), "allocate descriptor set")) {
+    return false;
+  }
+  const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, chain_->output_view(format),
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkWriteDescriptorSet write{
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+      .pNext = nullptr,
+      .dstSet = descriptor_set_,
+      .dstBinding = 0,
+      .dstArrayElement = 0,
+      .descriptorCount = 1,
+      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+      .pImageInfo = &image_info,
+      .pBufferInfo = nullptr,
+      .pTexelBufferView = nullptr,
+  };
+  vk.UpdateDescriptorSets(dev, 1, &write, 0, nullptr);
 
   const VkPushConstantRange push_range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(EffectParams)};
   const VkPipelineLayoutCreateInfo pipeline_layout_info{
@@ -330,56 +349,16 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
 
-  const VkImageCreateInfo copy_info{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-      .pNext = nullptr,
-      .flags = 0,
-      .imageType = VK_IMAGE_TYPE_2D,
-      .format = format,
-      .extent = {extent.width, extent.height, 1},
-      .mipLevels = 1,
-      .arrayLayers = 1,
-      .samples = VK_SAMPLE_COUNT_1_BIT,
-      .tiling = VK_IMAGE_TILING_OPTIMAL,
-      .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-      .queueFamilyIndexCount = 0,
-      .pQueueFamilyIndices = nullptr,
-      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-  };
-  if (!succeeded(vk.CreateImage(dev, &copy_info, nullptr, &frame.copy), "create copy image")) return false;
-
-  VkMemoryRequirements requirements{};
-  vk.GetImageMemoryRequirements(dev, frame.copy, &requirements);
-  const auto memory_type = find_memory_type(device_.memory_properties, requirements.memoryTypeBits);
-  if (!memory_type) {
-    log::error("effect setup: no memory type fits the copy image");
-    return false;
-  }
-  const VkMemoryAllocateInfo allocate{
-      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-      .pNext = nullptr,
-      .allocationSize = requirements.size,
-      .memoryTypeIndex = *memory_type,
-  };
-  if (!succeeded(vk.AllocateMemory(dev, &allocate, nullptr, &frame.copy_memory), "allocate copy memory") ||
-      !succeeded(vk.BindImageMemory(dev, frame.copy, frame.copy_memory, 0), "bind copy memory")) {
-    return false;
-  }
-
   VkImageViewCreateInfo view_info{
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .image = frame.copy,
+      .image = frame.swapchain_image,
       .viewType = VK_IMAGE_VIEW_TYPE_2D,
       .format = format,
       .components = {},
       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
   };
-  if (!succeeded(vk.CreateImageView(dev, &view_info, nullptr, &frame.copy_view), "create copy view"))
-    return false;
-  view_info.image = frame.swapchain_image;
   if (!succeeded(vk.CreateImageView(dev, &view_info, nullptr, &frame.swapchain_view),
                  "create swapchain view")) {
     return false;
@@ -400,33 +379,6 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
                  "create framebuffer")) {
     return false;
   }
-
-  const VkDescriptorSetAllocateInfo set_info{
-      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-      .pNext = nullptr,
-      .descriptorPool = descriptor_pool_,
-      .descriptorSetCount = 1,
-      .pSetLayouts = &set_layout_,
-  };
-  if (!succeeded(vk.AllocateDescriptorSets(dev, &set_info, &frame.descriptor_set),
-                 "allocate descriptor set")) {
-    return false;
-  }
-  const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, frame.copy_view,
-                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  const VkWriteDescriptorSet write{
-      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-      .pNext = nullptr,
-      .dstSet = frame.descriptor_set,
-      .dstBinding = 0,
-      .dstArrayElement = 0,
-      .descriptorCount = 1,
-      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-      .pImageInfo = &image_info,
-      .pBufferInfo = nullptr,
-      .pTexelBufferView = nullptr,
-  };
-  vk.UpdateDescriptorSets(dev, 1, &write, 0, nullptr);
 
   const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
   if (!succeeded(vk.CreateSemaphore(dev, &semaphore_info, nullptr, &frame.done), "create semaphore"))
@@ -450,46 +402,38 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   return succeeded(device_.set_loader_data(dev, frame.commands), "set loader data on command buffer");
 }
 
-void Effect::record_effect(const Frame& frame, const EffectParams& params) {
+void Effect::record_effect(const Frame& frame, const EffectParams& params, const FrameState& state) {
   const VkExtent2D extent = extent_;
   const DeviceDispatch& vk = device_.vk;
   const VkCommandBuffer cmd = frame.commands;
 
-  // 1. The game's frame becomes a copy source; our copy becomes the destination.
-  const VkImageMemoryBarrier to_copy[] = {
-      image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,
-                    VK_ACCESS_TRANSFER_READ_BIT),
-      image_barrier(frame.copy, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
-  };
-  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                        nullptr, 0, nullptr, 2, to_copy);
+  // 1. The game's frame goes into the chain.
+  const VkImageMemoryBarrier to_copy = image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,
+                                                     VK_ACCESS_TRANSFER_READ_BIT);
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                        nullptr, 1, &to_copy);
+  chain_->record_input(cmd, frame.swapchain_image);
 
-  const VkImageCopy region{
-      .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .srcOffset = {0, 0, 0},
-      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-      .dstOffset = {0, 0, 0},
-      .extent = {extent.width, extent.height, 1},
-  };
-  vk.CmdCopyImage(cmd, frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.copy,
-                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+  // 2. ReShade FX techniques, in order.
+  if (fx_supported_) {
+    fx::FrameInfo info;
+    timer_ms_ += state.delta_seconds * 1000.0;
+    info.timer_ms = timer_ms_;
+    info.frame_time_ms = state.delta_seconds * 1000.0f;
+    info.frame_count = frame_count_++;
+    info.overlay_open = state.menu_open;
+    chain_->record_effects(cmd, info);
+  }
 
-  // 2. The copy is read by the shader; the swapchain image is drawn into.
-  const VkImageMemoryBarrier to_draw[] = {
-      image_barrier(frame.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_ACCESS_SHADER_READ_BIT),
-      image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT),
-  };
-  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                        0, 0, nullptr, 0, nullptr, 2, to_draw);
+  // 3. The swapchain image is drawn into; the chain output is already readable.
+  const VkImageMemoryBarrier to_draw = image_barrier(
+      frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                        nullptr, 0, nullptr, 1, &to_draw);
 
-  // 3. Draw the effect; the render pass ends in PRESENT_SRC.
+  // 4. Clarity from the chain output; the render pass ends in PRESENT_SRC.
   const VkRenderPassBeginInfo pass{
       .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
       .pNext = nullptr,
@@ -501,11 +445,48 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params) {
   };
   vk.CmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
   vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-  vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
-                           &frame.descriptor_set, 0, nullptr);
+  vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &descriptor_set_, 0,
+                           nullptr);
   vk.CmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), &params);
   vk.CmdDraw(cmd, 3, 1, 0, 0);
   vk.CmdEndRenderPass(cmd);
+}
+
+void Effect::start_fx_load() {
+  const Config& config = Runtime::get().config();
+  if (!fx_supported_ || config.fx_files.empty()) return;
+  fx::ChainRequest request;
+  for (const std::string& file : config.fx_files) {
+    request.files.emplace_back(file);
+    const auto dir = request.files.back().parent_path();
+    request.options.include_dirs.push_back(dir);
+    request.texture_dirs.push_back(dir);
+  }
+  request.options.width = extent_.width;
+  request.options.height = extent_.height;
+  request.options.color_bit_depth = format_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                                            format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32
+                                        ? 10
+                                        : 8;
+  request.options.vendor_id = device_.properties.vendorID;
+  request.options.device_id = device_.properties.deviceID;
+  request.options.application = process::label(Runtime::get().identity());
+  if (const auto dot = request.options.application.rfind('.'); dot != std::string::npos) {
+    request.options.application.resize(dot);  // ReShade hashes the exe name without ".exe"
+  }
+  log::info("fx: loading {} effect file(s)", request.files.size());
+  chain_->load(std::move(request));
+}
+
+void Effect::adopt_fx() {
+  std::vector<fx::LoadedEffect> retired = chain_->adopt();
+  if (retired.empty()) return;
+  // Rare (only when the effect list changes): wait until no frame uses them.
+  std::vector<VkFence> fences;
+  for (const Frame& f : frames_) fences.push_back(f.in_flight);
+  succeeded(device_.vk.WaitForFences(device_.device, static_cast<uint32_t>(fences.size()), fences.data(), VK_TRUE,
+                                     UINT64_MAX),
+            "wait for frames before freeing effects");
 }
 
 Overlay* Effect::overlay_for(VkQueue queue) {
@@ -523,6 +504,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     log::error("present of unknown swapchain image {}", image_index);
     return std::nullopt;
   }
+  adopt_fx();
   Overlay* overlay = state.menu_open ? overlay_for(queue) : nullptr;
   const bool menu = overlay != nullptr && overlay->build(state);
   if (!state.effects && !menu) {
@@ -546,7 +528,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
   if (!succeeded(vk.BeginCommandBuffer(frame.commands, &begin), "begin command buffer")) return std::nullopt;
   if (state.effects) {
     const Runtime& runtime = Runtime::get();
-    record_effect(frame, {runtime.sharpen.load(), runtime.vibrance.load()});
+    record_effect(frame, {runtime.sharpen.load(), runtime.vibrance.load()}, state);
   }
   if (menu) {
     overlay->record(frame.commands, frame.framebuffer);
@@ -578,14 +560,12 @@ Effect::~Effect() {
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
   overlay_.reset();
+  chain_.reset();
   for (Frame& frame : frames_) {
     if (frame.in_flight) vk.DestroyFence(dev, frame.in_flight, nullptr);
     if (frame.done) vk.DestroySemaphore(dev, frame.done, nullptr);
     if (frame.framebuffer) vk.DestroyFramebuffer(dev, frame.framebuffer, nullptr);
     if (frame.swapchain_view) vk.DestroyImageView(dev, frame.swapchain_view, nullptr);
-    if (frame.copy_view) vk.DestroyImageView(dev, frame.copy_view, nullptr);
-    if (frame.copy) vk.DestroyImage(dev, frame.copy, nullptr);
-    if (frame.copy_memory) vk.FreeMemory(dev, frame.copy_memory, nullptr);
   }
   // Destroying the pools frees the command buffers and descriptor sets in them.
   if (command_pool_) vk.DestroyCommandPool(dev, command_pool_, nullptr);

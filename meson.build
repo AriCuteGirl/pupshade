@@ -43,6 +43,7 @@ endforeach
 core_sources = files(
   'src/config.cpp',
   'src/fx_compiler.cpp',
+  'src/fx_uniforms.cpp',
   'src/keybind.cpp',
   'src/log.cpp',
   'src/process.cpp',
@@ -52,7 +53,7 @@ core_sources = files(
 # ReShadeFX (BSD-3, vendored from ReShade v6.8.0) compiles .fx effects to
 # SPIR-V; it needs spirv.hpp and GLSL.std.450.h from SPIRV-Headers (MIT).
 core_inc = include_directories('third_party/tomlplusplus', 'third_party/reshadefx',
-                               'third_party/spirv-headers', is_system: true)
+                               'third_party/spirv-headers', 'third_party/stb', is_system: true)
 reshadefx = static_library(
   'reshadefx',
   files(
@@ -74,6 +75,7 @@ layer_sources = core_sources + files(
   'src/dispatch.cpp',
   'src/effect.cpp',
   'src/fonts.cpp',
+  'src/fx_runtime.cpp',
   'src/input.cpp',
   'src/helper_channel.cpp',
   'src/input_filter.cpp',

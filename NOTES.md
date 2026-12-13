@@ -25,10 +25,17 @@
   color-only, depth in M5). Step 1 done: src/fx_compiler compiles .fx to SPIR-V; unit tests
   on 64/32-bit. All .fx in reshade-shaders slim, SweetFX, prod80, qUINT compile; their SPIR-V
   passes spirv-val --target-env vulkan1.1 (208 modules).
+- M4 step 2 done in container: src/fx_uniforms (uniform block, ui_* annotations, source
+  values), src/fx_runtime (FxEffect GPU objects, FxChain back/color images, worker-thread
+  load). stb_image vendored (owner approved 2026-12-13). PUPSHADE_FX=a.fx:b.fx loads files
+  (temporary until step 3). Verified on Xvfb + lavapipe under validation (0 errors):
+  SweetFX Technicolor2/Vignette/Cartoon, SMAA (visibly smoother edges), prod80 Bloom, LUT
+  (neutral LUT = identical output); FX smoke test covers 4 effects + a broken one.
 
 ## Next
-- M4 step 2: fx_runtime (Vulkan resources, chain after Clarity, worker-thread compile, smoke
-  test). Then 3: discovery/settings/presets; 4: sidebar menu, Effects + Presets tabs.
+- M4 step 3: shader discovery (~/.local/share/pupshade/{shaders,textures}, game-dir
+  reshade-shaders/{Shaders,Textures}; every Shaders dir is an include path), per-game effect
+  order/enabled/uniform values in the game TOML, presets. Then 4: sidebar menu.
 - Plan doc still needs: key rebinding (done in M3), anti-cheat safe mode (M5).
 - M5 idea (owner interested): anti-cheat safe mode (no helper, no input filter, no depth
   online, badge in menu). Helper must not be used in EAC games (e.g. DBD).
@@ -40,6 +47,15 @@
   Bindings: set 0 binding 0 = uniform block, set 1 = combined samplers, set 2 = storage images;
   per-entry-point binding numbers are in pass.texture_bindings[].entry_point_binding.
 - Strip a UTF-8 BOM before preprocessing (DisplayDepth.fx has one).
+- FX shaders use D3D clip space: pass viewports have negative height (like ReShade's Vulkan
+  backend). Without it the picture is upside down.
+- Clarity is the output stage (chain color image -> swapchain), so it runs after all FX.
+  Its default sharpen means "layer on, no FX" is not bit-exact; PUPSHADE_SHARPEN=0
+  PUPSHADE_VIBRANCE=0 is (checked on Xvfb).
+- Packs keep textures in a separate Textures dir; a missing `source` texture fails the
+  effect with a message (a black LUT screen otherwise).
+- Chain images are shared by all swapchain images: correct only because every submit is
+  on the present queue and begins with an ALL_COMMANDS barrier.
 - i386 x87: a float literal compares with extended precision (FLT_EVAL_METHOD 2); compare
   against a stored float in tests.
 - ImGui asserts if SetCursorPos extends a window with no item after it: add a Dummy.

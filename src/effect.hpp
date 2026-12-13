@@ -6,6 +6,8 @@
 #include <optional>
 #include <vector>
 
+#include "fx_runtime.hpp"
+
 namespace pupshade {
 
 struct DeviceData;
@@ -22,8 +24,10 @@ struct EffectParams {
 /// Post-processing and menu for one swapchain.
 ///
 /// Each present, it records a command buffer for the presented image that
-/// copies the game's finished frame into a private image, draws the effect
-/// from that copy back into the swapchain image, then draws the menu on top.
+/// copies the game's finished frame into the FX chain, runs the enabled
+/// ReShade FX techniques, draws Clarity from the chain's result back into the
+/// swapchain image (Clarity is always last, so sharpening comes after
+/// everything else), then draws the menu on top.
 class Effect {
  public:
   /// Builds all resources. Returns null (after logging the reason) if any
@@ -50,10 +54,6 @@ class Effect {
     VkImage swapchain_image = VK_NULL_HANDLE;
     VkImageView swapchain_view = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    VkImage copy = VK_NULL_HANDLE;
-    VkDeviceMemory copy_memory = VK_NULL_HANDLE;
-    VkImageView copy_view = VK_NULL_HANDLE;
-    VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     VkSemaphore done = VK_NULL_HANDLE;
     VkFence in_flight = VK_NULL_HANDLE;  // signalled when the last submission for this image finished
@@ -63,7 +63,10 @@ class Effect {
 
   bool create_shared(VkFormat format, VkExtent2D extent);
   bool create_frame(Frame& frame, VkFormat format, VkExtent2D extent);
-  void record_effect(const Frame& frame, const EffectParams& params);
+  void record_effect(const Frame& frame, const EffectParams& params, const FrameState& state);
+  void start_fx_load();
+  /// Takes finished FX loads; waits for in-flight frames before freeing the old effects.
+  void adopt_fx();
   Overlay* overlay_for(VkQueue queue);
 
   DeviceData& device_;
@@ -77,6 +80,11 @@ class Effect {
   VkSampler sampler_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+  VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;  // Clarity's input: the chain's output
+  std::unique_ptr<fx::FxChain> chain_;
+  bool fx_supported_ = false;
+  double timer_ms_ = 0.0;
+  uint32_t frame_count_ = 0;
   VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   VkCommandPool command_pool_ = VK_NULL_HANDLE;

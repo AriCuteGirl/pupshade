@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 
 #include "config.hpp"
 #include "fx_compiler.hpp"
+#include "fx_uniforms.hpp"
 #include "input.hpp"
 #include "keybind.hpp"
 #include "log.hpp"
@@ -244,6 +246,63 @@ void test_fx_depth_and_errors() {
   expect(!macro.effect && macro.errors.find("user macro") != std::string::npos, "user macros reach the source");
 }
 
+void test_fx_uniforms() {
+  namespace fx = pupshade::fx;
+  const fx::CompileResult result = fx::compile(PUPSHADE_TEST_FX_DIR "/uniforms.fx", fx_options());
+  expect(result.effect.has_value(), "uniforms.fx compiles");
+  if (!result.effect) {
+    std::fprintf(stderr, "%s", result.errors.c_str());
+    return;
+  }
+  fx::Uniforms u(result.effect->module);
+  const int mode = u.find("Mode");
+  const int enabled = u.find("Enabled");
+  const int offset = u.find("Offset");
+  const int weights = u.find("Weights");
+  const int mat = u.find("Mat");
+  const int frames = u.find("Frames");
+  const int wiggle = u.find("Wiggle");
+  const int hidden = u.find("Hidden");
+  expect(mode >= 0 && enabled >= 0 && offset >= 0 && weights >= 0 && mat >= 0 && frames >= 0 && wiggle >= 0 &&
+             hidden >= 0,
+         "all uniforms are listed");
+  if (failures > 0) return;
+  const auto& infos = u.infos();
+  expect(infos[mode].ui == fx::UiType::kCombo && infos[mode].items.size() == 3 && infos[mode].items[2] == "Hard",
+         "combo items are split");
+  expect(u.get(mode) == std::vector<float>{2.0f}, "int default");
+  expect(infos[enabled].ui == fx::UiType::kCheckbox && infos[enabled].label == "Enable", "bool is a checkbox");
+  expect(u.get(enabled) == std::vector<float>{1.0f}, "bool default");
+  const float quarter = 0.25f;
+  expect(infos[offset].ui_step == 0.01f || infos[offset].ui_step > 0.0f, "ui_step read");
+  expect(u.get(offset).size() == 2 && u.get(offset)[0] == quarter, "vector default");
+  expect(u.get(weights) == std::vector<float>{1.0f, 2.0f, 3.0f}, "array default survives 16-byte stride");
+  expect(u.get(mat).size() == 9 && u.get(mat)[4] == 5.0f && u.get(mat)[8] == 9.0f, "matrix default");
+  expect(!infos[frames].editable() && !infos[hidden].editable() && infos[offset].editable(), "editable flags");
+
+  const float new_offset[] = {0.75f, 0.5f};
+  u.set(offset, new_offset);
+  expect(u.get(offset)[0] == new_offset[0] && !u.is_default(offset), "set changes value");
+  const float bad[] = {NAN, 0.0f};
+  u.set(offset, bad);
+  expect(u.get(offset)[0] == new_offset[0], "non-finite values are ignored");
+  u.reset(offset);
+  expect(u.is_default(offset), "reset restores the default");
+  const float rounded[] = {1.6f};
+  u.set(mode, rounded);
+  expect(u.get(mode)[0] == 2.0f, "ints round");
+
+  fx::FrameInfo frame;
+  frame.frame_count = 41;
+  frame.frame_time_ms = 100.0f;
+  u.update_sources(frame);
+  expect(u.get(frames)[0] == 41.0f, "framecount source");
+  const float wiggle_value = u.get(wiggle)[0];
+  const float expected_wiggle = 0.2f;
+  expect(std::fabs(wiggle_value - expected_wiggle) < 1e-4f, "pingpong advances by step * time");
+  expect(u.data().size() % 16 == 0 && !u.data().empty(), "block is 16-byte sized");
+}
+
 }  // namespace
 
 int main() {
@@ -257,6 +316,7 @@ int main() {
   test_settings_file();
   test_fx_two_pass();
   test_fx_depth_and_errors();
+  test_fx_uniforms();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }
