@@ -77,7 +77,12 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
   log::info("effect ready: {} images, {}x{}", image_count, info.extent.width, info.extent.height);
   // ReShadeFX emits SPIR-V 1.3, which needs Vulkan 1.1 (every DXVK/VKD3D game has it).
   effect->fx_supported_ = device.api_version >= VK_API_VERSION_1_1;
-  if (!effect->fx_supported_) log::warn("fx: the game uses Vulkan 1.0; ReShade FX effects are off");
+  if (!effect->fx_supported_) {
+    log::warn("fx: the game uses Vulkan 1.0; ReShade FX effects are off");
+    fx::Status status;
+    status.supported = false;
+    Runtime::get().publish_fx_status(std::move(status));
+  }
   return effect;
 }
 
@@ -409,10 +414,10 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
 
   // 1. The game's frame goes into the chain.
   const VkImageMemoryBarrier to_copy = image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,
-                                                     VK_ACCESS_TRANSFER_READ_BIT);
-  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                        nullptr, 1, &to_copy);
+                                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                                     VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                        nullptr, 0, nullptr, 1, &to_copy);
   chain_->record_input(cmd, frame.swapchain_image);
 
   // 2. ReShade FX techniques, in order.
@@ -430,8 +435,8 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
   const VkImageMemoryBarrier to_draw = image_barrier(
       frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
       VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
-                        nullptr, 0, nullptr, 1, &to_draw);
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                        0, nullptr, 0, nullptr, 1, &to_draw);
 
   // 4. Clarity from the chain output; the render pass ends in PRESENT_SRC.
   const VkRenderPassBeginInfo pass{
@@ -483,10 +488,12 @@ void Effect::load_fx_files() {
   fx_requested_ = names;
 
   fx::ChainRequest request;
+  fx_missing_.clear();
   for (const std::string& name : names) {
     const auto path = catalog ? catalog->resolve(name) : std::nullopt;
     if (!path) {
       log::warn("fx: shader file '{}' not found in the shader folders", name);
+      fx_missing_.push_back({name, "File not found in the shader folders. Moved or renamed?"});
       continue;
     }
     request.files.push_back({name, *path});
@@ -498,10 +505,8 @@ void Effect::load_fx_files() {
   for (const auto& file : request.files) request.texture_dirs.push_back(file.path.parent_path());
   request.options.width = extent_.width;
   request.options.height = extent_.height;
-  request.options.color_bit_depth = format_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
-                                            format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32
-                                        ? 10
-                                        : 8;
+  request.options.color_bit_depth =
+      format_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32 ? 10 : 8;
   request.options.vendor_id = device_.properties.vendorID;
   request.options.device_id = device_.properties.deviceID;
   request.options.application = process::label(Runtime::get().identity());
@@ -560,7 +565,9 @@ void Effect::publish_fx_status() {
     }
     status.files.push_back(std::move(file));
   }
-  for (const fx::LoadError& error : chain_->errors()) {
+  std::vector<fx::LoadError> errors = fx_missing_;
+  errors.insert(errors.end(), chain_->errors().begin(), chain_->errors().end());
+  for (const fx::LoadError& error : errors) {
     fx::FileStatus file;
     file.name = error.name;
     file.error = error.message;
@@ -576,8 +583,8 @@ bool Effect::adopt_fx() {
   // Rare (only when the effect list changes): wait until no frame uses them.
   std::vector<VkFence> fences;
   for (const Frame& f : frames_) fences.push_back(f.in_flight);
-  succeeded(device_.vk.WaitForFences(device_.device, static_cast<uint32_t>(fences.size()), fences.data(), VK_TRUE,
-                                     UINT64_MAX),
+  succeeded(device_.vk.WaitForFences(device_.device, static_cast<uint32_t>(fences.size()), fences.data(),
+                                     VK_TRUE, UINT64_MAX),
             "wait for frames before freeing effects");
   return true;
 }

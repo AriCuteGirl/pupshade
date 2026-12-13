@@ -3,12 +3,15 @@
 #include <vulkan/vulkan.h>
 
 #include <memory>
+#include <optional>
 
 #include "ui.hpp"
 
 struct ImGuiContext;
 
 namespace pupshade {
+
+class Runtime;
 
 /// External dependency shared by the effect and menu render passes. The two
 /// passes use each other's framebuffers, which needs identical dependencies
@@ -59,6 +62,11 @@ class Overlay {
   bool backend_ready_ = false;
   ui::Theme theme_;
   ui::MenuModel model_;
+  std::optional<ui::Tab> presets_listed_for_;  // refresh the preset list when the tab opens
+
+  /// Copies FX state into the model before drawing, and applies its edits after.
+  void fill_fx(Runtime& runtime);
+  void apply_fx(Runtime& runtime);
 };
 
 }  // namespace pupshade

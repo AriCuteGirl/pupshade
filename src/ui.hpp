@@ -1,10 +1,15 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "fx_catalog.hpp"
 #include "imgui.h"
+#include "settings.hpp"
 
 /// PupShade's menu: design tokens, custom widgets and the menu layout.
 /// Look: frosted dark glass, macOS-style title bar, soft pink accent, paws.
@@ -50,7 +55,11 @@ struct Theme {
   float space_m = 12.0f;
   float space_l = 16.0f;
   float title_bar_height = 38.0f;
-  float window_width = 400.0f;
+  float window_width = 680.0f;
+  float window_height = 600.0f;
+  float sidebar_width = 172.0f;
+  float row_height = 34.0f;
+  float icon_size = 18.0f;
 
   float px(float value) const { return value * scale; }
   ImU32 u32(const ImVec4& colour) const { return ImGui::ColorConvertFloat4ToU32(colour); }
@@ -61,6 +70,9 @@ void apply_style(const Theme& theme);
 
 /// The two keys the menu can rebind.
 enum class Hotkey : uint8_t { None, Menu, Effects };
+
+/// Sidebar sections.
+enum class Tab : uint8_t { Effects, Presets, Controls, Settings };
 
 /// Everything the menu shows or edits.
 struct MenuModel {
@@ -79,6 +91,30 @@ struct MenuModel {
   Hotkey listening = Hotkey::None;  // which key is waiting for a new press
   std::string controls_notice;      // why the last rebind was refused
   std::string settings_error;       // a problem reading or saving settings
+
+  // ReShade FX, read only.
+  bool fx_supported = true;                     // false on Vulkan 1.0 games
+  std::shared_ptr<const fx::Status> fx_status;  // loaded effects, errors, uniforms
+  std::vector<std::string> catalog;             // shader file names found on disk
+  std::vector<std::string> shader_dirs;         // where shaders are looked for
+  std::vector<std::string> presets;
+  std::string fx_notice;  // preset saved / failed...
+
+  // ReShade FX, edited in place. Set fx_changed when chain or values change.
+  std::vector<settings::FxEntry> chain;
+  settings::FxValues values;
+  std::string preset;
+  bool fx_changed = false;
+  std::optional<std::string> load_preset;  // requests for the owner
+  std::optional<std::string> save_preset;
+  bool rescan_requested = false;
+
+  // Menu state that lives across frames.
+  Tab tab = Tab::Effects;
+  int expanded = -1;  // chain row showing its settings
+  std::array<char, 64> search{};
+  std::array<char, 48> preset_name{};
+  bool typing = false;  // out: a text field has the keyboard
 
   // Edited in place by the menu.
   bool effects = true;

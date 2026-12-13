@@ -125,8 +125,17 @@ CompileResult compile_source(std::string source, const std::filesystem::path& pa
     }
     effect.shaders.push_back({.entry_point = entry_point, .type = type, .spirv = to_words(binary)});
   }
-  for (const reshadefx::texture& texture : effect.module.textures) {
-    if (texture.semantic == "DEPTH") effect.uses_depth = true;
+  // ReShade.fxh declares the depth texture for everyone; only sampling it counts.
+  for (const reshadefx::technique& technique : effect.module.techniques) {
+    for (const reshadefx::pass& pass : technique.passes) {
+      for (const reshadefx::texture_binding& binding : pass.texture_bindings) {
+        if (binding.index >= effect.module.samplers.size()) continue;
+        const std::string& texture_name = effect.module.samplers[binding.index].texture_name;
+        for (const reshadefx::texture& texture : effect.module.textures) {
+          if (texture.unique_name == texture_name && texture.semantic == "DEPTH") effect.uses_depth = true;
+        }
+      }
+    }
   }
   // Whatever the parser printed on success is warnings only.
   effect.warnings = std::move(result.errors);

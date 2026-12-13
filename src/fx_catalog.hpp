@@ -65,6 +65,7 @@ struct FileStatus {
 struct Status {
   std::vector<FileStatus> files;  // loaded or failed files, in chain order
   bool loading = false;
+  bool supported = true;    // false when the game's Vulkan version is too old
   uint64_t generation = 0;  // bumps on every publish
 };
 

@@ -93,6 +93,7 @@ class Effect {
   uint64_t fx_version_seen_ = 0;
   settings::FxSettings fx_settings_;
   std::vector<std::string> fx_requested_;  // file names of the last load request
+  std::vector<fx::LoadError> fx_missing_;  // requested files not found on disk
   bool fx_was_loading_ = false;
   double timer_ms_ = 0.0;
   uint32_t frame_count_ = 0;

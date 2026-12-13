@@ -97,7 +97,8 @@ std::string annotation_string(const std::vector<reshadefx::annotation>& list, co
 float annotation_float(const std::vector<reshadefx::annotation>& list, const std::string& name,
                        float fallback, int component) {
   const reshadefx::annotation* a = find_annotation(list, name);
-  if (a == nullptr || (a->type.base == reshadefx::type::t_string) || component < 0 || component >= 16) return fallback;
+  if (a == nullptr || (a->type.base == reshadefx::type::t_string) || component < 0 || component >= 16)
+    return fallback;
   if (a->type.is_floating_point()) return a->value.as_float[component];
   if (a->type.is_signed()) return static_cast<float>(a->value.as_int[component]);
   return static_cast<float>(a->value.as_uint[component]);
@@ -127,10 +128,12 @@ Uniforms::Uniforms(const reshadefx::effect_module& module)
     info.ui_min = annotation_float(notes, "ui_min", 0.0f);
     info.ui_max = annotation_float(notes, "ui_max", info.kind == ValueKind::kFloat ? 1.0f : 100.0f);
     info.ui_step = annotation_float(notes, "ui_step", 0.0f);
+    info.has_range = has_annotation(notes, "ui_min") || has_annotation(notes, "ui_max");
     info.items = split_items(annotation_string(notes, "ui_items"));
     info.source_name = annotation_string(notes, "source");
     info.source = parse_source(info.source_name);
-    info.hidden = annotation_float(notes, "hidden", 0.0f) != 0.0f || annotation_float(notes, "noedit", 0.0f) != 0.0f;
+    info.hidden =
+        annotation_float(notes, "hidden", 0.0f) != 0.0f || annotation_float(notes, "noedit", 0.0f) != 0.0f;
     infos_.push_back(std::move(info));
   }
   ping_pong_direction_.assign(uniforms_.size(), 1.0f);
@@ -227,11 +230,10 @@ void Uniforms::reset(size_t index) {
     float value = 0.0f;
     if (u.has_initializer_value && info.source == Source::kNone) {
       const uint32_t element = i / per_element;
-      const reshadefx::constant& c =
-          u.type.is_array() ? (element < u.initializer_value.array_data.size()
-                                   ? u.initializer_value.array_data[element]
-                                   : reshadefx::constant{})
-                            : u.initializer_value;
+      const reshadefx::constant& c = u.type.is_array() ? (element < u.initializer_value.array_data.size()
+                                                              ? u.initializer_value.array_data[element]
+                                                              : reshadefx::constant{})
+                                                       : u.initializer_value;
       value = constant_component(c, info.kind, i % per_element);
     }
     write(index, i, value);
@@ -296,8 +298,8 @@ void Uniforms::update_sources(const FrameInfo& frame) {
         const std::time_t now = std::time(nullptr);
         std::tm local{};
         localtime_r(&now, &local);
-        const float values[4] = {static_cast<float>(local.tm_year + 1900), static_cast<float>(local.tm_mon + 1),
-                                 static_cast<float>(local.tm_mday),
+        const float values[4] = {static_cast<float>(local.tm_year + 1900),
+                                 static_cast<float>(local.tm_mon + 1), static_cast<float>(local.tm_mday),
                                  static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec)};
         set(index, values);
         break;
@@ -314,7 +316,8 @@ void Uniforms::update_sources(const FrameInfo& frame) {
       }
       case Source::kMouseButton: {
         const int button = static_cast<int>(annotation_float(notes, "keycode", 0.0f));
-        write(index, 0, button >= 0 && button < 3 ? static_cast<float>((frame.mouse_buttons >> button) & 1u) : 0.0f);
+        write(index, 0,
+              button >= 0 && button < 3 ? static_cast<float>((frame.mouse_buttons >> button) & 1u) : 0.0f);
         break;
       }
       case Source::kMouseWheel:
@@ -324,7 +327,7 @@ void Uniforms::update_sources(const FrameInfo& frame) {
       case Source::kOverlayActive:
         write(index, 0, frame.overlay_open ? 1.0f : 0.0f);
         break;
-      case Source::kKey:  // Windows key codes are not mapped yet: reads as "not pressed".
+      case Source::kKey:         // Windows key codes are not mapped yet: reads as "not pressed".
       case Source::kDepthReady:  // No depth buffer until M5.
         write(index, 0, 0.0f);
         break;

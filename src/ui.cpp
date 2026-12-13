@@ -1,6 +1,7 @@
 #include "ui.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <format>
@@ -196,26 +197,13 @@ void divider(const Theme& theme, float width) {
   ImGui::GetWindowDrawList()->AddLine({pos.x, y}, {pos.x + width, y}, theme.u32(theme.divider));
 }
 
-void effects_card(const Theme& theme, MenuModel& model) {
-  Card card(theme, "##effects_card");
+void clarity_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##clarity_card");
   const float left = ImGui::GetCursorPosX();
-
-  ImGui::BeginGroup();
-  text_colored(theme, theme.text, model.semibold, theme.font_body, "Effects");
-  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
-               std::format("Press {} to toggle in game", model.effects_key));
-  ImGui::EndGroup();
-  card_right(card, left, theme.px(46.0f));
-  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + theme.px(4.0f));
-  paw_switch(theme, "##effects", &model.effects);
-
-  ImGui::Dummy({0, theme.px(theme.space_xs)});
-  divider(theme, card.inner_width());
-
   ImGui::BeginDisabled(!model.effects);
   text_colored(theme, theme.text, model.semibold, theme.font_body, "Clarity");
   text_colored(theme, theme.text_muted, model.regular, theme.font_small,
-               "Sharper detail, livelier muted colours");
+               "Built in, always last: sharper detail, livelier muted colours");
   ImGui::Dummy({0, theme.px(theme.space_xs)});
   slider_row(theme, model, "Sharpen", "##sharpen", &model.sharpen, 0.0f, 1.0f);
   slider_row(theme, model, "Vibrance", "##vibrance", &model.vibrance, -1.0f, 1.0f);
@@ -366,6 +354,748 @@ void notice_banner(const Theme& theme, const MenuModel& model, const std::string
   ImGui::PopFont();
 }
 
+// ---------------------------------------------------------------------------
+// Icons: one line-icon family, drawn with the same stroke, so they match the
+// paw and the title-bar dots at any scale.
+
+enum class Icon : uint8_t { Effects, Presets, Controls, Settings, Handle, Chevron, Plus, Folder };
+
+void draw_icon(const Theme& theme, ImDrawList* draw, Icon icon, ImVec2 c, float size, ImU32 colour,
+               float turn = 0.0f) {
+  const float s = size * 0.5f;
+  const float stroke = std::max(1.0f, theme.px(1.6f));
+  auto star = [&](ImVec2 at, float r) {
+    const float k = r * 0.28f;
+    const ImVec2 pts[] = {{at.x, at.y - r}, {at.x + k, at.y - k}, {at.x + r, at.y}, {at.x + k, at.y + k},
+                          {at.x, at.y + r}, {at.x - k, at.y + k}, {at.x - r, at.y}, {at.x - k, at.y - k}};
+    draw->AddConcavePolyFilled(pts, 8, colour);
+  };
+  switch (icon) {
+    case Icon::Effects:  // sparkles
+      star({c.x - s * 0.2f, c.y + s * 0.15f}, s * 0.8f);
+      star({c.x + s * 0.62f, c.y - s * 0.55f}, s * 0.38f);
+      break;
+    case Icon::Presets: {  // a stack of cards
+      for (int i = 2; i >= 0; --i) {
+        const float o = s * 0.32f * static_cast<float>(i);
+        const ImVec2 a{c.x - s * 0.85f + o, c.y - s * 0.55f - o * 0.6f + s * 0.4f};
+        const ImVec2 b{c.x + s * 0.55f + o, c.y + s * 0.55f - o * 0.6f + s * 0.4f};
+        draw->AddRect(a, b, colour, theme.px(2.5f), stroke * (i == 0 ? 1.0f : 0.8f));
+      }
+      break;
+    }
+    case Icon::Controls: {  // keyboard
+      draw->AddRect({c.x - s, c.y - s * 0.62f}, {c.x + s, c.y + s * 0.62f}, colour, theme.px(3.0f), stroke);
+      for (int row = 0; row < 2; ++row) {
+        for (int col = 0; col < 4; ++col) {
+          draw->AddCircleFilled({c.x - s * 0.6f + s * 0.4f * static_cast<float>(col),
+                                 c.y - s * 0.25f + s * 0.3f * static_cast<float>(row)},
+                                stroke * 0.6f, colour);
+        }
+      }
+      draw->AddLine({c.x - s * 0.4f, c.y + s * 0.32f}, {c.x + s * 0.4f, c.y + s * 0.32f}, colour, stroke);
+      break;
+    }
+    case Icon::Settings: {  // sliders
+      const float knobs[] = {0.35f, -0.4f, 0.1f};
+      for (int i = 0; i < 3; ++i) {
+        const float y = c.y + s * (-0.6f + 0.6f * static_cast<float>(i));
+        draw->AddLine({c.x - s, y}, {c.x + s, y}, colour, stroke);
+        draw->AddCircleFilled({c.x + s * knobs[i], y}, s * 0.24f, colour);
+      }
+      break;
+    }
+    case Icon::Handle:  // drag grip, 2 x 3 dots
+      for (int row = -1; row <= 1; ++row) {
+        for (int col = -1; col <= 1; col += 2) {
+          draw->AddCircleFilled(
+              {c.x + s * 0.3f * static_cast<float>(col), c.y + s * 0.55f * static_cast<float>(row)},
+              stroke * 0.75f, colour);
+        }
+      }
+      break;
+    case Icon::Chevron: {  // ">" turned by `turn` (0 right, 1 down)
+      const float angle = turn * 1.5707963f;
+      auto rot = [&](float x, float y) {
+        return ImVec2{c.x + x * std::cos(angle) - y * std::sin(angle),
+                      c.y + x * std::sin(angle) + y * std::cos(angle)};
+      };
+      const ImVec2 pts[] = {rot(-s * 0.22f, -s * 0.45f), rot(s * 0.25f, 0.0f), rot(-s * 0.22f, s * 0.45f)};
+      draw->AddPolyline(pts, 3, colour, stroke);
+      break;
+    }
+    case Icon::Plus:
+      draw->AddLine({c.x - s * 0.6f, c.y}, {c.x + s * 0.6f, c.y}, colour, stroke);
+      draw->AddLine({c.x, c.y - s * 0.6f}, {c.x, c.y + s * 0.6f}, colour, stroke);
+      break;
+    case Icon::Folder: {
+      const ImVec2 pts[] = {{c.x - s, c.y - s * 0.6f},         {c.x - s * 0.3f, c.y - s * 0.6f},
+                            {c.x - s * 0.1f, c.y - s * 0.35f}, {c.x + s, c.y - s * 0.35f},
+                            {c.x + s, c.y + s * 0.65f},        {c.x - s, c.y + s * 0.65f}};
+      draw->AddPolyline(pts, 6, colour, stroke, ImDrawFlags_Closed);
+      break;
+    }
+  }
+}
+
+/// A small rounded label ("Needs depth", "Active").
+void chip(const Theme& theme, const MenuModel& model, const std::string& text, const ImVec4& fill,
+          const ImVec4& ink) {
+  ImGui::PushFont(model.semibold, theme.px(theme.font_small - 1.0f));
+  const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+  const ImVec2 pad{theme.px(7.0f), theme.px(2.0f)};
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  ImGui::Dummy({size.x + pad.x * 2, size.y + pad.y * 2});
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(pos, {pos.x + size.x + pad.x * 2, pos.y + size.y + pad.y * 2}, theme.u32(fill), 999.0f);
+  draw->AddText({pos.x + pad.x, pos.y + pad.y}, theme.u32(ink), text.c_str());
+  ImGui::PopFont();
+}
+
+/// A text-only accent button ("Reset", "Remove", "Load").
+bool link_button(const Theme& theme, const MenuModel& model, const char* label, bool danger = false) {
+  ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme.control);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme.accent_soft);
+  ImGui::PushStyleColor(ImGuiCol_Text, danger ? theme.text_muted : theme.accent);
+  const bool pressed = ImGui::Button(label);
+  if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  ImGui::PopStyleColor(4);
+  ImGui::PopFont();
+  return pressed;
+}
+
+/// A filled accent button for the main action of a card.
+bool primary_button(const Theme& theme, const MenuModel& model, const char* label, bool enabled = true) {
+  ImGui::BeginDisabled(!enabled);
+  ImGui::PushFont(model.semibold, theme.px(theme.font_body));
+  ImGui::PushStyleColor(ImGuiCol_Button, theme.accent);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme.accent_hover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme.accent_active);
+  ImGui::PushStyleColor(ImGuiCol_Text, theme.on_accent);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {theme.px(14.0f), theme.px(6.0f)});
+  const bool pressed = ImGui::Button(label);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor(4);
+  ImGui::PopFont();
+  ImGui::EndDisabled();
+  return pressed;
+}
+
+/// Title and one muted line at the top of a tab.
+void tab_header(const Theme& theme, const MenuModel& model, const char* title, const std::string& subtitle) {
+  text_colored(theme, theme.text, model.semibold, theme.font_body + 3.0f, title);
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small, subtitle);
+  ImGui::Dummy({0, theme.px(theme.space_s)});
+}
+
+/// A text field with the menu's look. Sets model.typing while it has the keyboard.
+bool text_field(const Theme& theme, MenuModel& model, const char* id, const char* hint, char* buffer,
+                size_t size, float width) {
+  ImGui::PushFont(model.regular, theme.px(theme.font_body));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {theme.px(10.0f), theme.px(7.0f)});
+  ImGui::SetNextItemWidth(width);
+  const bool entered = ImGui::InputTextWithHint(id, hint, buffer, size, ImGuiInputTextFlags_EnterReturnsTrue);
+  if (ImGui::IsItemActive()) model.typing = true;
+  ImGui::PopStyleVar();
+  ImGui::PopFont();
+  return entered;
+}
+
+// ---------------------------------------------------------------------------
+// Effects tab
+
+const fx::FileStatus* status_of(const MenuModel& model, const std::string& file) {
+  if (!model.fx_status) return nullptr;
+  for (const fx::FileStatus& f : model.fx_status->files) {
+    if (f.name == file) return &f;
+  }
+  return nullptr;
+}
+
+std::string file_stem(const std::string& name) {
+  const size_t slash = name.find_last_of('/');
+  std::string stem = slash == std::string::npos ? name : name.substr(slash + 1);
+  if (const size_t dot = stem.rfind('.'); dot != std::string::npos) stem.resize(dot);
+  return stem;
+}
+
+std::string entry_label(const settings::FxEntry& entry, const fx::FileStatus* file) {
+  if (file != nullptr && file->loaded) {
+    std::vector<const fx::TechniqueInfo*> visible;
+    for (const auto& t : file->techniques) {
+      if (!entry.technique.empty() ? t.name == entry.technique : !t.hidden) visible.push_back(&t);
+    }
+    if (visible.size() == 1) return visible[0]->label;
+  }
+  return entry.technique.empty() ? file_stem(entry.file) : entry.technique;
+}
+
+/// The values the shader uses now: the user's, or the default.
+std::vector<float> current_values(const MenuModel& model, const std::string& file,
+                                  const fx::FileStatus& status, size_t index) {
+  if (const auto f = model.values.find(file); f != model.values.end()) {
+    if (const auto v = f->second.find(status.uniforms[index].name); v != f->second.end()) {
+      std::vector<float> values = status.defaults[index];
+      std::copy_n(v->second.begin(), std::min(v->second.size(), values.size()), values.begin());
+      return values;
+    }
+  }
+  return status.defaults[index];
+}
+
+void store_values(MenuModel& model, const std::string& file, const fx::FileStatus& status, size_t index,
+                  std::vector<float> values) {
+  auto& uniforms = model.values[file];
+  if (values == status.defaults[index]) {
+    uniforms.erase(status.uniforms[index].name);  // defaults are not written to the file
+  } else {
+    uniforms[status.uniforms[index].name] = std::move(values);
+  }
+  if (uniforms.empty()) model.values.erase(file);
+  model.fx_changed = true;
+}
+
+/// One uniform: label (tooltip on hover), then the control the shader asked for.
+void uniform_editor(const Theme& theme, MenuModel& model, const std::string& file,
+                    const fx::FileStatus& status, size_t index) {
+  const fx::UniformInfo& u = status.uniforms[index];
+  std::vector<float> values = current_values(model, file, status, index);
+  const int count = static_cast<int>(std::min<uint32_t>(u.count(), 4));
+  ImGui::PushID(static_cast<int>(index));
+  const bool integer = u.kind == fx::ValueKind::kInt || u.kind == fx::ValueKind::kUint;
+  // A single slider shows its value beside the label, like Clarity, so the
+  // grab never covers the number. Vectors (float2 and up) get drag fields
+  // instead: side by side a slider's grab would sit on top of its number.
+  const bool single_slider = count == 1 && u.ui == fx::UiType::kSlider && u.has_range &&
+                             u.ui_min < u.ui_max && u.kind != fx::ValueKind::kBool && u.items.empty();
+  const float row_left = ImGui::GetCursorPosX();
+  const float row_width = ImGui::CalcItemWidth();
+  text_colored(theme, theme.text, model.regular, theme.font_small,
+               u.label + (u.units.empty() ? "" : " (" + u.units + ")"));
+  if (!u.tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", u.tooltip.c_str());
+  if (single_slider) {
+    const std::string shown = integer ? std::format("{}", static_cast<int>(values[0]))
+                                      : (u.ui_max - u.ui_min > 50.0f ? std::format("{:.1f}", values[0])
+                                                                     : std::format("{:.3f}", values[0]));
+    ImGui::PushFont(model.regular, theme.px(theme.font_small));
+    const float w = ImGui::CalcTextSize(shown.c_str()).x;
+    ImGui::SameLine(row_left + row_width - w);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme.text_muted);
+    ImGui::TextUnformatted(shown.c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  bool changed = false;
+  if (u.cols > 1 || u.array_length > 1 || u.count() > 4) {
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 "Edit this one in the settings file");
+  } else if (u.kind == fx::ValueKind::kBool || u.ui == fx::UiType::kCheckbox) {
+    bool on = values[0] != 0.0f;
+    if (ImGui::Checkbox("##v", &on)) {
+      values[0] = on ? 1.0f : 0.0f;
+      changed = true;
+    }
+  } else if ((u.ui == fx::UiType::kCombo || u.ui == fx::UiType::kList || u.ui == fx::UiType::kRadio) &&
+             !u.items.empty()) {
+    int selected = static_cast<int>(values[0]);
+    const std::string preview = selected >= 0 && selected < static_cast<int>(u.items.size())
+                                    ? u.items[selected]
+                                    : std::to_string(selected);
+    if (ImGui::BeginCombo("##v", preview.c_str())) {
+      for (int i = 0; i < static_cast<int>(u.items.size()); ++i) {
+        if (ImGui::Selectable(u.items[i].c_str(), i == selected)) {
+          values[0] = static_cast<float>(i);
+          changed = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
+  } else if (u.ui == fx::UiType::kColor && count >= 3) {
+    const ImGuiColorEditFlags flags =
+        ImGuiColorEditFlags_Float | ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_NoOptions;
+    changed = count == 4 ? ImGui::ColorEdit4("##v", values.data(), flags)
+                         : ImGui::ColorEdit3("##v", values.data(), flags);
+  } else if (integer) {
+    std::array<int, 4> ints{};
+    for (int i = 0; i < count; ++i) ints[i] = static_cast<int>(values[i]);
+    const int lo = static_cast<int>(u.ui_min);
+    const int hi = static_cast<int>(u.ui_max);
+    if (single_slider) {
+      changed = ImGui::SliderScalarN("##v", ImGuiDataType_S32, ints.data(), count, &lo, &hi, "",
+                                     ImGuiSliderFlags_AlwaysClamp);
+    } else {
+      const float speed = u.ui_step > 0.0f ? u.ui_step : 0.2f;
+      changed = ImGui::DragScalarN("##v", ImGuiDataType_S32, ints.data(), count, speed,
+                                   u.has_range ? &lo : nullptr, u.has_range ? &hi : nullptr, "%d",
+                                   u.has_range ? ImGuiSliderFlags_AlwaysClamp : 0);
+    }
+    for (int i = 0; i < count; ++i) values[i] = static_cast<float>(ints[i]);
+  } else {
+    const float lo = u.ui_min;
+    const float hi = u.ui_max;
+    const char* format = (u.has_range && hi - lo > 50.0f) ? "%.1f" : "%.3f";
+    if (single_slider) {
+      changed = ImGui::SliderScalarN("##v", ImGuiDataType_Float, values.data(), count, &lo, &hi, "",
+                                     ImGuiSliderFlags_AlwaysClamp);
+    } else {
+      const float speed =
+          u.ui_step > 0.0f ? u.ui_step : (u.has_range && hi > lo ? (hi - lo) / 300.0f : 0.005f);
+      changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), count, speed,
+                                   u.has_range ? &lo : nullptr, u.has_range ? &hi : nullptr, format,
+                                   u.has_range ? ImGuiSliderFlags_AlwaysClamp : 0);
+    }
+  }
+  if (ImGui::IsItemActive() && ImGui::GetIO().WantTextInput) model.typing = true;
+  if (changed) store_values(model, file, status, index, std::move(values));
+  ImGui::PopID();
+}
+
+/// The expanded part of a chain row: the file's settings, grouped by category.
+void effect_settings(const Theme& theme, MenuModel& model, const settings::FxEntry& entry,
+                     const fx::FileStatus* file, float width) {
+  ImGui::Indent(theme.px(26.0f));
+  const float inner = width - theme.px(26.0f);
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
+  if (file == nullptr || (!file->loaded && file->error.empty())) {
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 entry.enabled ? "Loading…" : "Turn it on to load its settings.");
+  } else if (!file->error.empty()) {
+    text_colored(theme, theme.accent_hover, model.regular, theme.font_small, file->error);
+  } else {
+    if (file->uses_depth) {
+      text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                   "This shader reads the depth buffer, which PupShade doesn't provide yet; parts of it may "
+                   "look flat.");
+    }
+    std::string category;
+    bool any = false;
+    for (size_t i = 0; i < file->uniforms.size(); ++i) {
+      const fx::UniformInfo& u = file->uniforms[i];
+      if (!u.editable()) continue;
+      if (u.category != category) {
+        category = u.category;
+        if (!category.empty()) {
+          ImGui::Dummy({0, theme.px(theme.space_xs)});
+          text_colored(theme, theme.accent, model.semibold, theme.font_small, category);
+        }
+      }
+      ImGui::PushItemWidth(inner);
+      uniform_editor(theme, model, entry.file, *file, i);
+      ImGui::PopItemWidth();
+      any = true;
+    }
+    if (!any) text_colored(theme, theme.text_muted, model.regular, theme.font_small, "Nothing to adjust.");
+  }
+  ImGui::PopTextWrapPos();
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  if (file != nullptr && file->loaded && model.values.contains(entry.file)) {
+    if (link_button(theme, model, "Reset to defaults")) {
+      model.values.erase(entry.file);
+      model.fx_changed = true;
+    }
+    ImGui::SameLine();
+  }
+  ImGui::Unindent(theme.px(26.0f));
+}
+
+/// One effect in the chain: grip, name, tags, chevron, switch. Returns the
+/// index to remove, if the user removed it.
+bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
+  settings::FxEntry& entry = model.chain[static_cast<size_t>(index)];
+  const fx::FileStatus* file = status_of(model, entry.file);
+  const bool expanded = model.expanded == index;
+  ImGui::PushID(index);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const float h = theme.px(theme.row_height + 6.0f);
+  const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+
+  // Grip: drag it onto another row to move this one there.
+  const float grip_w = theme.px(18.0f);
+  ImGui::InvisibleButton("##grip", {grip_w, h});
+  const bool grip_hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  if (grip_hot) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+    ImGui::SetDragDropPayload("PUP_FX_ROW", &index, sizeof(index));
+    ImGui::EndDragDropSource();
+  }
+  draw_icon(theme, draw, Icon::Handle, {row_pos.x + grip_w * 0.5f, row_pos.y + h * 0.5f}, theme.px(14.0f),
+            theme.u32(grip_hot ? theme.accent : with_alpha(theme.text_muted, 0.7f)));
+
+  // Name area: click to expand.
+  const float switch_w = theme.px(46.0f);
+  ImGui::SameLine(0, theme.px(theme.space_xs));
+  const ImVec2 name_pos = ImGui::GetCursorScreenPos();
+  const float name_w = width - grip_w - switch_w - theme.px(theme.space_xs + theme.space_s);
+  if (ImGui::InvisibleButton("##name", {name_w, h})) model.expanded = expanded ? -1 : index;
+  const bool name_hot = ImGui::IsItemHovered();
+  // The whole row takes a dropped row, so it doesn't matter where on it the
+  // grip is let go. A line shows where the row will land.
+  const ImRect row_rect{row_pos, {row_pos.x + width, row_pos.y + h}};
+  if (ImGui::BeginDragDropTargetCustom(row_rect, ImGui::GetID("##row"))) {
+    const ImGuiPayload* payload =
+        ImGui::AcceptDragDropPayload("PUP_FX_ROW", ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+    const ImGuiPayload* hovering = ImGui::GetDragDropPayload();
+    if (hovering != nullptr && hovering->IsDataType("PUP_FX_ROW")) {
+      const int from = *static_cast<const int*>(hovering->Data);
+      if (from != index) {
+        const float y = from > index ? row_rect.Min.y : row_rect.Max.y;
+        draw->AddLine({row_rect.Min.x, y}, {row_rect.Max.x, y}, theme.u32(theme.accent), theme.px(2.0f));
+      }
+    }
+    if (payload != nullptr) {
+      const int from = *static_cast<const int*>(payload->Data);
+      if (from != index && from >= 0 && from < static_cast<int>(model.chain.size())) {
+        settings::FxEntry moved = model.chain[static_cast<size_t>(from)];
+        model.chain.erase(model.chain.begin() + from);
+        model.chain.insert(model.chain.begin() + index, std::move(moved));
+        model.expanded = -1;
+        model.fx_changed = true;
+        ImGui::EndDragDropTarget();
+        ImGui::PopID();
+        return false;  // the list changed under us; draw it again next frame
+      }
+    }
+    ImGui::EndDragDropTarget();
+  }
+  if (name_hot) {
+    draw->AddRectFilled({name_pos.x - theme.px(4.0f), name_pos.y + theme.px(2.0f)},
+                        {name_pos.x + name_w, name_pos.y + h - theme.px(2.0f)}, theme.u32(theme.control),
+                        theme.px(theme.radius_control));
+  }
+  const float t = animate(ImGui::GetID("##chev"), expanded ? 1.0f : 0.0f);
+  draw_icon(theme, draw, Icon::Chevron, {name_pos.x + theme.px(8.0f), name_pos.y + h * 0.5f}, theme.px(12.0f),
+            theme.u32(theme.text_muted), t);
+
+  const std::string label = entry_label(entry, file);
+  ImGui::PushFont(model.semibold, theme.px(theme.font_body));
+  const ImVec4 ink = entry.enabled ? theme.text : theme.text_muted;
+  const float text_x = name_pos.x + theme.px(22.0f);
+  const float label_h = ImGui::GetFontSize();
+  draw->AddText({text_x, name_pos.y + h * 0.5f - label_h + theme.px(1.0f)}, theme.u32(ink), label.c_str());
+  const float label_w = ImGui::CalcTextSize(label.c_str()).x;
+  ImGui::PopFont();
+  ImGui::PushFont(model.regular, theme.px(theme.font_small - 1.0f));
+  draw->AddText({text_x, name_pos.y + h * 0.5f + theme.px(1.0f)},
+                theme.u32(with_alpha(theme.text_muted, 0.85f)), entry.file.c_str());
+  ImGui::PopFont();
+
+  // Status tag after the name.
+  std::string tag;
+  ImVec4 tag_fill = theme.control;
+  ImVec4 tag_ink = theme.text_muted;
+  if (file != nullptr && !file->error.empty()) {
+    tag = "Didn't load";
+    tag_fill = theme.accent_soft;
+    tag_ink = theme.accent_hover;
+  } else if (entry.enabled && (file == nullptr || !file->loaded)) {
+    tag = "Loading";
+  } else if (file != nullptr && file->uses_depth) {
+    tag = "Needs depth";
+  }
+  if (!tag.empty()) {
+    const ImVec2 saved = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(
+        {text_x + label_w + theme.px(8.0f), name_pos.y + h * 0.5f - label_h + theme.px(1.0f)});
+    chip(theme, model, tag, tag_fill, tag_ink);
+    ImGui::SetCursorScreenPos(saved);
+  }
+
+  ImGui::SetCursorScreenPos({row_pos.x + width - switch_w, row_pos.y + (h - theme.px(26.0f)) * 0.5f});
+  bool enabled = entry.enabled;
+  if (paw_switch(theme, "##on", &enabled)) {
+    entry.enabled = enabled;
+    model.fx_changed = true;
+  }
+  ImGui::SetCursorScreenPos({row_pos.x, row_pos.y + h});
+  ImGui::Dummy({0, 0});
+
+  bool remove = false;
+  if (expanded) {
+    effect_settings(theme, model, entry, file, width);
+    ImGui::Indent(theme.px(26.0f));
+    if (link_button(theme, model, "Remove from list", true)) remove = true;
+    ImGui::Unindent(theme.px(26.0f));
+  }
+  ImGui::PopID();
+  return remove;
+}
+
+void chain_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##chain_card");
+  const float width = card.inner_width();
+  if (model.chain.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    text_colored(theme, theme.text, model.semibold, theme.font_body, "No shaders in your list yet");
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 "Pick one below. It loads in the background, and the game keeps running.");
+    ImGui::PopTextWrapPos();
+    return;
+  }
+  for (int i = 0; i < static_cast<int>(model.chain.size()); ++i) {
+    if (i > 0) divider(theme, width);
+    if (chain_row(theme, model, i, width)) {
+      model.chain.erase(model.chain.begin() + i);
+      model.expanded = -1;
+      model.fx_changed = true;
+      break;
+    }
+  }
+}
+
+bool contains_text(const std::string& haystack, const char* needle) {
+  if (needle[0] == '\0') return true;
+  const std::string n(needle);
+  return std::search(haystack.begin(), haystack.end(), n.begin(), n.end(), [](char a, char b) {
+           return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+         }) != haystack.end();
+}
+
+void add_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##add_card");
+  const float width = card.inner_width();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Add shaders");
+  if (model.catalog.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 "No shader files found. Put ReShade shader packs (the Shaders and Textures folders) in:");
+    for (const std::string& dir : model.shader_dirs) {
+      text_colored(theme, theme.text, model.regular, theme.font_small, "  " + dir);
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy({0, theme.px(theme.space_xs)});
+    if (primary_button(theme, model, "Look again")) model.rescan_requested = true;
+    return;
+  }
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  text_field(theme, model, "##search", "Search shaders", model.search.data(), model.search.size(), width);
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+
+  int shown = 0;
+  int hidden = 0;
+  for (const std::string& name : model.catalog) {
+    const bool listed = std::any_of(model.chain.begin(), model.chain.end(),
+                                    [&](const settings::FxEntry& e) { return e.file == name; });
+    if (listed || !contains_text(name, model.search.data())) continue;
+    if (shown >= 40) {
+      ++hidden;
+      continue;
+    }
+    ++shown;
+    ImGui::PushID(name.c_str());
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float h = theme.px(theme.row_height);
+    if (ImGui::InvisibleButton("##add", {width, h})) {
+      model.chain.push_back({name, "", true});
+      model.fx_changed = true;
+    }
+    const bool hot = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (hot) {
+      draw->AddRectFilled(pos, {pos.x + width, pos.y + h}, theme.u32(theme.control),
+                          theme.px(theme.radius_control));
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+      draw->AddRect(pos, {pos.x + width, pos.y + h}, theme.u32(theme.accent), theme.px(theme.radius_control),
+                    theme.px(1.5f));
+    }
+    draw_icon(theme, draw, Icon::Plus, {pos.x + theme.px(14.0f), pos.y + h * 0.5f}, theme.px(12.0f),
+              theme.u32(hot ? theme.accent : theme.text_muted));
+    ImGui::PushFont(model.regular, theme.px(theme.font_body));
+    const std::string stem = file_stem(name);
+    const float text_h = ImGui::GetFontSize();
+    draw->AddText({pos.x + theme.px(30.0f), pos.y + (h - text_h) * 0.5f}, theme.u32(theme.text),
+                  stem.c_str());
+    const float stem_w = ImGui::CalcTextSize(stem.c_str()).x;
+    ImGui::PopFont();
+    if (name != stem + ".fx") {
+      ImGui::PushFont(model.regular, theme.px(theme.font_small));
+      draw->AddText({pos.x + theme.px(38.0f) + stem_w, pos.y + (h - ImGui::GetFontSize()) * 0.5f},
+                    theme.u32(theme.text_muted), name.c_str());
+      ImGui::PopFont();
+    }
+    ImGui::PopID();
+  }
+  if (shown == 0) {
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 model.search[0] ? "No shader matches that." : "Every shader is already in your list.");
+  }
+  if (hidden > 0) {
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 std::format("and {} more: search to narrow it down", hidden));
+  }
+}
+
+void effects_tab(const Theme& theme, MenuModel& model) {
+  const bool loading = model.fx_status && model.fx_status->loading;
+  tab_header(theme, model, "Effects",
+             loading ? "Compiling shaders… the game keeps running meanwhile."
+                     : "Drawn top to bottom. Drag the grip to reorder.");
+  if (!model.fx_supported) {
+    notice_banner(theme, model,
+                  "This game runs on Vulkan 1.0, so ReShade shaders can't run here. Clarity still works.");
+  }
+  if (!model.effects) {
+    notice_banner(
+        theme, model,
+        std::format("Effects are off. Press {} or flip the switch on the left.", model.effects_key));
+  }
+  chain_card(theme, model);
+  clarity_card(theme, model);
+  add_card(theme, model);
+}
+
+// ---------------------------------------------------------------------------
+// Presets tab
+
+void presets_tab(const Theme& theme, MenuModel& model) {
+  tab_header(theme, model, "Presets", "A preset is your shader list with all its settings.");
+  {
+    Card card(theme, "##save_card");
+    const float width = card.inner_width();
+    text_colored(theme, theme.text, model.semibold, theme.font_body, "Save this look");
+    ImGui::Dummy({0, theme.px(theme.space_xs)});
+    ImGui::PushFont(model.semibold, theme.px(theme.font_body));
+    const float button_w = ImGui::CalcTextSize("Save").x + theme.px(28.0f);
+    ImGui::PopFont();
+    const bool entered =
+        text_field(theme, model, "##preset_name", "Name, e.g. Cozy evening", model.preset_name.data(),
+                   model.preset_name.size(), width - button_w - theme.px(theme.space_s));
+    ImGui::SameLine(0, theme.px(theme.space_s));
+    const bool has_name = model.preset_name[0] != '\0';
+    if ((primary_button(theme, model, "Save", has_name) || (entered && has_name))) {
+      model.save_preset = std::string(model.preset_name.data());
+    }
+    if (!model.fx_notice.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+      text_colored(theme, theme.accent_hover, model.regular, theme.font_small, model.fx_notice);
+      ImGui::PopTextWrapPos();
+    }
+  }
+  Card card(theme, "##presets_card");
+  const float width = card.inner_width();
+  const float left = ImGui::GetCursorPosX();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Your presets");
+  if (model.presets.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 "None yet. Save one above; they live in ~/.config/pupshade/presets and work in every game.");
+    ImGui::PopTextWrapPos();
+    return;
+  }
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  for (const std::string& name : model.presets) {
+    ImGui::PushID(name.c_str());
+    const float y = ImGui::GetCursorPosY();
+    const float h = theme.px(theme.row_height);
+    ImGui::SetCursorPosY(y + (h - theme.px(theme.font_body)) * 0.5f - theme.px(1.0f));
+    text_colored(theme, theme.text, model.regular, theme.font_body, name);
+    if (name == model.preset) {
+      ImGui::SameLine(0, theme.px(theme.space_s));
+      chip(theme, model, "Active", theme.accent_soft, theme.accent_hover);
+    }
+    ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+    const float load_w = ImGui::CalcTextSize("Load").x + ImGui::GetStyle().FramePadding.x * 2;
+    ImGui::PopFont();
+    ImGui::SameLine(left + width - load_w);
+    ImGui::SetCursorPosY(y + (h - theme.px(theme.font_small) - ImGui::GetStyle().FramePadding.y * 2) * 0.5f);
+    if (link_button(theme, model, "Load")) model.load_preset = name;
+    ImGui::SetCursorPosY(y + h);
+    ImGui::Dummy({0, 0});
+    ImGui::PopID();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Settings tab
+
+void settings_tab(const Theme& theme, MenuModel& model) {
+  tab_header(theme, model, "Settings", "Performance and where PupShade looks for shaders.");
+  stats_card(theme, model);
+  Card card(theme, "##folders_card");
+  const float width = card.inner_width();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Shader folders");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               std::format("{} shader files found, first folder wins", model.catalog.size()));
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+  for (const std::string& dir : model.shader_dirs) {
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    draw_icon(theme, ImGui::GetWindowDrawList(), Icon::Folder,
+              {pos.x + theme.px(8.0f), pos.y + theme.px(theme.font_small) * 0.6f}, theme.px(12.0f),
+              theme.u32(theme.text_muted));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + theme.px(22.0f));
+    text_colored(theme, theme.text, model.regular, theme.font_small, dir);
+  }
+  ImGui::PopTextWrapPos();
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  if (primary_button(theme, model, "Look for new shaders")) model.rescan_requested = true;
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar
+
+void sidebar(const Theme& theme, MenuModel& model, float height) {
+  ImGui::BeginChild("##sidebar", {theme.px(theme.sidebar_width), height}, ImGuiChildFlags_NavFlattened,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+  struct Item {
+    Tab tab;
+    Icon icon;
+    const char* label;
+  };
+  static constexpr Item kItems[] = {{Tab::Effects, Icon::Effects, "Effects"},
+                                    {Tab::Presets, Icon::Presets, "Presets"},
+                                    {Tab::Controls, Icon::Controls, "Controls"},
+                                    {Tab::Settings, Icon::Settings, "Settings"}};
+  const float width = ImGui::GetContentRegionAvail().x;
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  for (const Item& item : kItems) {
+    const bool selected = model.tab == item.tab;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float h = theme.px(theme.row_height);
+    if (ImGui::InvisibleButton(item.label, {width, h})) model.tab = item.tab;
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const float t = animate(ImGui::GetItemID(), selected ? 1.0f : 0.0f);
+    if (t > 0.01f || hot) {
+      const ImVec4 fill = mix(theme.control, theme.accent_soft, t);
+      draw->AddRectFilled(pos, {pos.x + width, pos.y + h},
+                          theme.u32(with_alpha(fill, std::max(t, hot ? 1.0f : 0.0f))),
+                          theme.px(theme.radius_control));
+    }
+    if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+      draw->AddRect(pos, {pos.x + width, pos.y + h}, theme.u32(theme.accent), theme.px(theme.radius_control),
+                    theme.px(1.5f));
+    }
+    const ImVec4 ink = mix(theme.text_muted, theme.accent, t);
+    draw_icon(theme, draw, item.icon, {pos.x + theme.px(20.0f), pos.y + h * 0.5f}, theme.px(theme.icon_size),
+              theme.u32(ink));
+    ImGui::PushFont(selected ? model.semibold : model.regular, theme.px(theme.font_body));
+    draw->AddText({pos.x + theme.px(40.0f), pos.y + (h - ImGui::GetFontSize()) * 0.5f},
+                  theme.u32(selected ? theme.text : mix(theme.text_muted, theme.text, 0.5f)), item.label);
+    ImGui::PopFont();
+    ImGui::Dummy({0, theme.px(2.0f)});
+  }
+
+  // The master switch, on every tab.
+  const float footer = theme.px(78.0f);
+  ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), height - footer));
+  divider(theme, width);
+  const float y = ImGui::GetCursorPosY();
+  ImGui::SetCursorPosY(y + theme.px(4.0f));
+  ImGui::BeginGroup();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Effects");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small, model.effects_key);
+  ImGui::EndGroup();
+  ImGui::SameLine(width - theme.px(46.0f));
+  ImGui::SetCursorPosY(y + theme.px(8.0f));
+  paw_switch(theme, "##effects", &model.effects);
+  ImGui::EndChild();
+}
+
 }  // namespace
 
 void draw_paw(ImDrawList* draw_list, ImVec2 center, float size, ImU32 colour) {
@@ -448,25 +1178,56 @@ void draw_cursor(const Theme& theme) {
 
 void draw_menu(const Theme& theme, MenuModel& model) {
   const float width = theme.px(theme.window_width);
+  const float max_height = ImGui::GetIO().DisplaySize.y - theme.px(64.0f);
+  const float height = std::max(theme.px(320.0f), std::min(theme.px(theme.window_height), max_height));
   ImGui::SetNextWindowPos({theme.px(32.0f), theme.px(32.0f)}, ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSizeConstraints({width, 0.0f}, {width, FLT_MAX});
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_Always);
   constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
-                                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse;
+                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse;
+  model.typing = false;
   ImGui::PushFont(model.regular, theme.px(theme.font_body));
   if (ImGui::Begin("PupShade", nullptr, kFlags)) {
     title_bar(theme, model);
+    const float body = height - ImGui::GetCursorPosY() - theme.px(theme.space_m);
+    sidebar(theme, model, body);
+    ImGui::SameLine(0, theme.px(theme.space_l));
+    // The vertical hairline between sidebar and content.
+    const ImVec2 line = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine({line.x - theme.px(theme.space_l) * 0.5f, line.y},
+                                        {line.x - theme.px(theme.space_l) * 0.5f, line.y + body},
+                                        theme.u32(theme.divider));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, theme.px(6.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, with_alpha(theme.text, 0.18f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, with_alpha(theme.accent, 0.6f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, theme.accent);
+    ImGui::BeginChild("##content", {0.0f, body}, ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground);
     if (!model.game.empty()) {
       const std::string subtitle = model.engine.empty() ? model.game : model.game + "  ·  " + model.engine;
       text_colored(theme, theme.text_muted, model.regular, theme.font_small, subtitle);
       ImGui::Dummy({0, theme.px(theme.space_xs)});
     }
-    if (!model.settings_error.empty()) {
-      notice_banner(theme, model, model.settings_error);
+    if (!model.settings_error.empty()) notice_banner(theme, model, model.settings_error);
+    switch (model.tab) {
+      case Tab::Effects:
+        effects_tab(theme, model);
+        break;
+      case Tab::Presets:
+        presets_tab(theme, model);
+        break;
+      case Tab::Controls:
+        tab_header(theme, model, "Controls", "Keys work in game and in the menu.");
+        controls_card(theme, model);
+        break;
+      case Tab::Settings:
+        settings_tab(theme, model);
+        break;
     }
-    effects_card(theme, model);
-    controls_card(theme, model);
-    stats_card(theme, model);
+    ImGui::Dummy({0, theme.px(theme.space_m)});
+    ImGui::EndChild();
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar();
 
     // Soft drop shadow behind the window.
     const ImVec2 pos = ImGui::GetWindowPos();

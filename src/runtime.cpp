@@ -97,6 +97,9 @@ FrameState Runtime::begin_frame() {
     if (rebinding_) {
       frame.capturing = true;
       handle_capture();
+    } else if (typing.load() && menu_open.load()) {
+      // A text field has the keyboard: letters are text, not hotkeys. Esc still closes.
+      if (escape_pressed) menu_open = false;
     } else {
       if (menu_pressed) menu_open = !menu_open.load();
       if (escape_pressed && menu_open.load()) menu_open = false;
@@ -283,7 +286,8 @@ void Runtime::rescan_shaders() {
   std::error_code ec;
   // Steam starts games in their install folder, where reshade-shaders lives.
   const std::filesystem::path game_dir = std::filesystem::current_path(ec);
-  auto catalog = std::make_shared<const fx::Catalog>(fx::scan(fx::default_roots(ec ? std::filesystem::path() : game_dir)));
+  auto catalog = std::make_shared<const fx::Catalog>(
+      fx::scan(fx::default_roots(ec ? std::filesystem::path() : game_dir)));
   log::info("fx: {} shader files found", catalog->files.size());
   std::lock_guard lock(mutex_);
   catalog_ = std::move(catalog);

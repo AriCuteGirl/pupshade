@@ -48,7 +48,8 @@ struct UniformInfo {
   UiType ui = UiType::kNone;
   float ui_min = 0.0f;
   float ui_max = 1.0f;
-  float ui_step = 0.0f;  // 0 = no step given
+  float ui_step = 0.0f;            // 0 = no step given
+  bool has_range = false;          // ui_min or ui_max was given
   std::vector<std::string> items;  // ui_items for combo/radio/list
   ValueKind kind = ValueKind::kFloat;
   uint32_t rows = 1;  // vector size (or matrix rows)

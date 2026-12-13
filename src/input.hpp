@@ -40,6 +40,7 @@ enum class Key : uint8_t {
   Escape,
   Tab,
   Shift,
+  Backspace,
   Count,
 };
 
@@ -53,6 +54,8 @@ struct InputState {
   float window_height = 0.0f;
   bool left_button = false;
   bool right_button = false;
+  /// Printable ASCII typed since the previous poll, for text fields.
+  std::string text;
 
   bool down(Key key) const { return keys[static_cast<size_t>(key)]; }
 };
@@ -111,6 +114,7 @@ class X11Input {
   std::array<uint8_t, 2> hotkey_mods_{};  // for Key::Menu and Key::Effects
   std::array<unsigned char, kModKeys> mod_keycodes_{};
   Keymap capture_keymap_{};
+  Keymap previous_keymap_{};  // for typed text: presses are new bits
   unsigned long window_ = 0;
   bool keyboard_grabbed_ = false;
   bool pointer_grabbed_ = false;

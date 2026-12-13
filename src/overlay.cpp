@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstring>
+#include <filesystem>
+#include <format>
 #include <mutex>
 
 #include "dispatch.hpp"
@@ -208,6 +210,8 @@ bool Overlay::build(const FrameState& frame) {
   io.AddKeyEvent(ImGuiKey_Space, key(Key::Space));
   io.AddKeyEvent(ImGuiKey_Tab, key(Key::Tab));
   io.AddKeyEvent(ImGuiMod_Shift, key(Key::Shift));
+  io.AddKeyEvent(ImGuiKey_Backspace, key(Key::Backspace));
+  if (!frame.capturing && !input.text.empty()) io.AddInputCharactersUTF8(input.text.c_str());
 
   Runtime& runtime = Runtime::get();
   ui::MenuModel& model = model_;
@@ -228,6 +232,7 @@ bool Overlay::build(const FrameState& frame) {
   model.controls_notice = runtime.controls_notice();
   model.settings_error = runtime.settings_error();
   model.rebind_request.reset();
+  fill_fx(runtime);
 
   ImGui_ImplVulkan_NewFrame();
   ImGui::NewFrame();
@@ -241,6 +246,7 @@ bool Overlay::build(const FrameState& frame) {
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;
+  apply_fx(runtime);
   if (model.rebind_request) {
     switch (*model.rebind_request) {
       case ui::Hotkey::None:
@@ -255,6 +261,101 @@ bool Overlay::build(const FrameState& frame) {
     }
   }
   return true;
+}
+
+void Overlay::fill_fx(Runtime& runtime) {
+  ui::MenuModel& model = model_;
+  model.fx_status = runtime.fx_status();
+  model.fx_supported = !model.fx_status || model.fx_status->supported;
+  if (const auto catalog = runtime.fx_catalog()) {
+    model.catalog.clear();
+    for (const fx::CatalogFile& f : catalog->files) model.catalog.push_back(f.name);
+  }
+  if (model.shader_dirs.empty()) {
+    std::error_code ec;
+    const auto cwd = std::filesystem::current_path(ec);
+    for (const auto& dir : fx::default_roots(ec ? std::filesystem::path() : cwd).shaders) {
+      model.shader_dirs.push_back(dir.string());
+    }
+  }
+  settings::FxSettings fx = runtime.fx_settings();
+  // A file added as a whole turns into one row per technique once we know them,
+  // so each can be switched on its own.
+  if (fx.chain && model.fx_status) {
+    std::vector<settings::FxEntry> expanded;
+    bool split = false;
+    for (const settings::FxEntry& e : *fx.chain) {
+      const fx::FileStatus* file = nullptr;
+      for (const fx::FileStatus& f : model.fx_status->files) {
+        if (f.name == e.file && f.loaded) file = &f;
+      }
+      size_t visible = 0;
+      if (file != nullptr && e.technique.empty()) {
+        for (const auto& t : file->techniques) visible += t.hidden ? 0 : 1;
+      }
+      if (visible > 1) {
+        split = true;
+        for (const auto& t : file->techniques) {
+          if (!t.hidden) expanded.push_back({e.file, t.name, e.enabled});
+        }
+      } else {
+        expanded.push_back(e);
+      }
+    }
+    if (split) {
+      fx.chain = std::move(expanded);
+      runtime.set_fx_settings(fx);
+    }
+  }
+  model.chain = fx.chain.value_or(std::vector<settings::FxEntry>{});
+  model.values = fx.values;
+  model.preset = fx.preset;
+  model.fx_changed = false;
+  model.load_preset.reset();
+  model.save_preset.reset();
+  model.rescan_requested = false;
+  if (model.tab == ui::Tab::Presets && presets_listed_for_ != ui::Tab::Presets)
+    model.presets = settings::list_presets();
+  presets_listed_for_ = model.tab;
+}
+
+void Overlay::apply_fx(Runtime& runtime) {
+  ui::MenuModel& model = model_;
+  runtime.typing = model.typing;
+  if (model.fx_changed) {
+    settings::FxSettings fx = runtime.fx_settings();
+    fx.chain = model.chain;
+    fx.values = model.values;
+    fx.preset.clear();  // edited: no longer exactly the preset
+    runtime.set_fx_settings(std::move(fx));
+  }
+  if (model.load_preset) {
+    settings::FxSettings fx;
+    if (std::string error = settings::load_preset(*model.load_preset, fx); !error.empty()) {
+      model.fx_notice = error;
+      log::warn("fx: {}", error);
+    } else {
+      runtime.set_fx_settings(std::move(fx));
+      model.fx_notice = std::format("Loaded \u201c{}\u201d", *model.load_preset);
+      log::info("fx: preset '{}' loaded", *model.load_preset);
+    }
+  }
+  if (model.save_preset) {
+    settings::FxSettings fx = runtime.fx_settings();
+    if (std::string error = settings::save_preset(*model.save_preset, fx); !error.empty()) {
+      model.fx_notice = error;
+      log::warn("fx: {}", error);
+    } else {
+      const auto path = settings::preset_path(*model.save_preset);
+      fx.preset = path ? path->stem().string() : *model.save_preset;
+      model.fx_notice = std::format("Saved \u201c{}\u201d", fx.preset);
+      log::info("fx: preset '{}' saved", fx.preset);
+      runtime.set_fx_settings(std::move(fx));
+      model.preset_name.fill('\0');
+      model.presets = settings::list_presets();
+    }
+  }
+  if (model.rescan_requested) runtime.rescan_shaders();
 }
 
 void Overlay::record(VkCommandBuffer commands, VkFramebuffer framebuffer) {

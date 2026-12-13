@@ -59,6 +59,8 @@ class Runtime {
   std::atomic<float> vibrance{0.0f};
   std::atomic<bool> effects_enabled{true};
   std::atomic<bool> menu_open{false};
+  /// A menu text field is focused (set by the menu each frame).
+  std::atomic<bool> typing{false};
 
   /// ReShade FX settings (chain order, values) the menu edits. The version
   /// changes with every change, so frames copy them only when needed.

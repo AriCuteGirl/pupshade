@@ -4,8 +4,9 @@ Post-processing, overlays and an in-game menu for Linux games, as a Vulkan layer
 Works with native Vulkan games and with DirectX 9 to 12 games running under Proton
 (through DXVK and VKD3D-Proton).
 
-> **Status: M2, in-game menu.** One built-in effect, *Clarity* (contrast-adaptive
-> sharpening plus vibrance). Press **Home** for the menu, **Delete** to toggle effects.
+> **Status: M4, ReShade FX shaders.** Runs ReShade `.fx` shaders (colour only for now;
+> depth comes in M5) plus the built-in *Clarity* (sharpening and vibrance). Press **Home**
+> for the menu, **Delete** to toggle effects.
 > See [Roadmap](#roadmap).
 
 ![PupShade menu over a game](docs/screenshots/menu.png)
@@ -97,8 +98,12 @@ chain = [
 Vibrance = 0.25
 ```
 
-Presets are the same `[fx]` table in `~/.config/pupshade/presets/<name>.toml`, so they
-can be shared. Effects that need the depth buffer (SSAO, depth of field) run without
+In the menu, drag a row's grip to reorder, click its name for its settings, and use
+**Add shaders** at the bottom of the tab to search the shader folders. **Settings** shows
+the folders and looks again for new files.
+
+Save the current list as a preset in the **Presets** tab. Presets are the same `[fx]`
+table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared. Effects that need the depth buffer (SSAO, depth of field) run without
 depth for now.
 
 ### Environment variables
@@ -215,7 +220,7 @@ assets/fonts/       Inter (SIL OFL 1.1)
 2. **M1** One built-in effect pass, hotkey toggle. *(done)*
 3. **M2** In-game menu (Dear ImGui), mouse and keyboard. *(done)*
 4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(done)*
-5. **M4** ReShade FX effects.
+5. **M4** ReShade FX effects, tabbed menu, presets.
 6. **M5** Depth buffer access (flagged), anti-cheat guard.
 7. **M6** Design polish: themes, presets, split-screen compare.
 

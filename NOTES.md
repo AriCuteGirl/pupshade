@@ -41,11 +41,19 @@
   SweetFX pack from a TOML chain, values applied, hot edit swaps effects with no reload of
   kept ones; validation 0 errors.
 
+- M4 step 4 done in container: menu is a fixed 680x600 window with a left sidebar
+  (Effects, Presets, Controls, Settings; master Effects switch at the bottom). Effects tab:
+  chain rows (grip drag-drop onto any row, expand for uniforms, tags Didn't load / Loading /
+  Needs depth, paw switch), Clarity card, Add shaders list with search. Presets: save with a
+  typed name (X11 keymap polling gives text), list, load, Active chip. Settings: FPS/frame
+  time, shader folders, rescan. Verified on Xvfb: toggle, reorder, add, type + save + load a
+  preset, rescan all autosave to the game TOML; validation 0 errors.
+
 ## Next
-- M4 step 4: menu sidebar (Effects, Presets, Controls, Settings), Effects list (catalog +
-  status: toggle, drag reorder, uniforms from UniformInfo), Presets (save/load/list).
-  Ask owner nothing new: layout approved (left sidebar, pink glass).
-- Then step 5: Dying Light test.
+- M4 step 5: Dying Light test on the owner's PC (SweetFX pack in <game>/reshade-shaders).
+- Mouse wheel in the menu: nothing delivers it yet (XQueryPointer has no wheel). Options:
+  helper forwards WM_MOUSEWHEEL via the shared page, or XInput2 raw events (libXi, new dep).
+  Scrollbar drag works meanwhile.
 
 ## Gotchas
 - ReShadeFX SPIR-V is version 1.3: needs a Vulkan 1.1 device (DXVK/VKD3D need 1.3 anyway).
@@ -94,4 +102,7 @@
   gone; AddPolyline takes (thickness, flags). Cards are auto-height child windows.
 - ImGui's software cursor did not show; ui::draw_cursor draws our own.
 - Menu preview for screenshots: an Xlib + Vulkan test app on Xvfb (not in the repo).
+- xdotool clicks on Xvfb need mousedown, sleep 0.3, mouseup: input is polled per frame and
+  lavapipe frames are slow. Same for typed keys (keydown, sleep 0.12, keyup).
+- ReShade.fxh declares a depth texture for every shader: "needs depth" = a pass samples it.
 - xdotool keydown does not hold keys on Xvfb (released on exit); hold via an XTest client.

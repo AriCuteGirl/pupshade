@@ -48,7 +48,7 @@ struct CompiledEffect {
   std::filesystem::path path;
   reshadefx::effect_module module;
   std::vector<Shader> shaders;
-  /// True when a texture uses the DEPTH semantic (needs the game's depth buffer).
+  /// True when a pass samples a texture with the DEPTH semantic (needs the game's depth buffer).
   bool uses_depth = false;
   /// Non-fatal compiler messages.
   std::string warnings;
