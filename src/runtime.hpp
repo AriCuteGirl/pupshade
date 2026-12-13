@@ -63,7 +63,6 @@ class Runtime {
   PressDetector menu_press_;
   PressDetector effects_press_;
   PressDetector escape_press_;
-  bool grabbed_ = false;
   std::chrono::steady_clock::time_point last_frame_{};
   std::atomic<float> fps_{0.0f};
   std::string engine_;

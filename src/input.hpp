@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -71,7 +72,9 @@ class X11Input {
   /// Samples all keys; the pointer too when `with_pointer` is set.
   InputState poll(bool with_pointer);
   /// Grabs keyboard and pointer so the game stops seeing input while the menu
-  /// is open. Returns false if the game (or another client) holds a grab.
+  /// is open. Call every frame: a grab the game holds (Wine does while a game
+  /// confines the cursor) is retried a few times a second until we get it.
+  /// Returns true once both are ours.
   bool grab(bool on);
 
  private:
@@ -81,7 +84,10 @@ class X11Input {
   std::unique_ptr<X11> x11_;
   std::array<unsigned char, static_cast<size_t>(Key::Count)> keycodes_;
   unsigned long window_ = 0;
-  bool grabbed_ = false;
+  bool keyboard_grabbed_ = false;
+  bool pointer_grabbed_ = false;
+  bool grab_warned_ = false;  // one warning per menu opening
+  std::chrono::steady_clock::time_point next_grab_try_{};
 };
 
 }  // namespace pupshade

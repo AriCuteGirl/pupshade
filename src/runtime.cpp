@@ -27,7 +27,6 @@ Runtime::Runtime() : identity_(process::current()) {
 void Runtime::set_window(unsigned long window) {
   std::lock_guard lock(mutex_);
   if (input_ != nullptr) input_->set_window(window);
-  grabbed_ = false;  // set_window drops any grab on the old window
 }
 
 FrameState Runtime::begin_frame() {
@@ -59,11 +58,7 @@ FrameState Runtime::begin_frame() {
       log::info("effects {}", effects_enabled.load() ? "on" : "off");
     }
     // Keep game input out of the menu while it is open.
-    const bool want_grab = menu_open.load();
-    if (want_grab != grabbed_) {
-      input_->grab(want_grab);
-      grabbed_ = want_grab;
-    }
+    input_->grab(menu_open.load());
   }
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();

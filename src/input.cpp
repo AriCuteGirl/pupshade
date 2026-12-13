@@ -121,13 +121,11 @@ X11Input::X11Input(std::unique_ptr<X11> x11,
                    std::array<unsigned char, static_cast<size_t>(Key::Count)> keycodes)
     : x11_(std::move(x11)), keycodes_(keycodes) {}
 
-X11Input::~X11Input() {
-  if (grabbed_) grab(false);
-}
+X11Input::~X11Input() { grab(false); }
 
 void X11Input::set_window(unsigned long window) {
   if (window != window_) {
-    if (grabbed_) grab(false);
+    grab(false);
     window_ = window;
   }
 }
@@ -165,26 +163,68 @@ InputState X11Input::poll(bool with_pointer) {
   return state;
 }
 
+namespace {
+
+const char* grab_status_name(int status) {
+  switch (status) {
+    case 0:
+      return "ok";
+    case 1:
+      return "held by another client (the game?)";
+    case 2:
+      return "invalid time";
+    case 3:
+      return "window not viewable";
+    case 4:
+      return "frozen";
+    default:
+      return "unknown";
+  }
+}
+
+}  // namespace
+
 bool X11Input::grab(bool on) {
-  if (on == grabbed_) return true;
   if (!on) {
-    x11_->ungrab_pointer(x11_->display, kCurrentTime);
-    x11_->ungrab_keyboard(x11_->display, kCurrentTime);
-    x11_->flush(x11_->display);
-    grabbed_ = false;
+    if (pointer_grabbed_) x11_->ungrab_pointer(x11_->display, kCurrentTime);
+    if (keyboard_grabbed_) x11_->ungrab_keyboard(x11_->display, kCurrentTime);
+    if (pointer_grabbed_ || keyboard_grabbed_) x11_->flush(x11_->display);
+    pointer_grabbed_ = keyboard_grabbed_ = false;
+    grab_warned_ = false;
     return true;
   }
-  if (window_ == 0) return false;
-  const int keyboard =
-      x11_->grab_keyboard(x11_->display, window_, 0, kGrabModeAsync, kGrabModeAsync, kCurrentTime);
-  const int pointer = x11_->grab_pointer(x11_->display, window_, 0, kPointerEvents, kGrabModeAsync,
-                                         kGrabModeAsync, 0, 0, kCurrentTime);
-  x11_->flush(x11_->display);
-  grabbed_ = keyboard == kGrabSuccess || pointer == kGrabSuccess;
-  if (keyboard != kGrabSuccess || pointer != kGrabSuccess) {
-    log::debug("input grab: keyboard {}, pointer {} (0 = ok, 1 = held by the game)", keyboard, pointer);
+  if (keyboard_grabbed_ && pointer_grabbed_) return true;
+  if (window_ == 0) {
+    if (!grab_warned_) log::warn("menu open but the game window is unknown; the game still sees input");
+    grab_warned_ = true;
+    return false;
   }
-  return keyboard == kGrabSuccess && pointer == kGrabSuccess;
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next_grab_try_) return false;
+  next_grab_try_ = now + std::chrono::milliseconds(250);
+
+  int keyboard = kGrabSuccess;
+  int pointer = kGrabSuccess;
+  if (!keyboard_grabbed_) {
+    keyboard = x11_->grab_keyboard(x11_->display, window_, 0, kGrabModeAsync, kGrabModeAsync, kCurrentTime);
+    keyboard_grabbed_ = keyboard == kGrabSuccess;
+  }
+  if (!pointer_grabbed_) {
+    pointer = x11_->grab_pointer(x11_->display, window_, 0, kPointerEvents, kGrabModeAsync, kGrabModeAsync, 0,
+                                 0, kCurrentTime);
+    pointer_grabbed_ = pointer == kGrabSuccess;
+  }
+  x11_->flush(x11_->display);
+  if (keyboard_grabbed_ && pointer_grabbed_) {
+    if (grab_warned_) log::info("menu now has keyboard and mouse");
+    return true;
+  }
+  if (!grab_warned_) {
+    log::warn("menu could not take input from the game (window 0x{:x}): keyboard {}, mouse {}; retrying",
+              window_, grab_status_name(keyboard), grab_status_name(pointer));
+    grab_warned_ = true;
+  }
+  return false;
 }
 
 }  // namespace pupshade
