@@ -116,7 +116,9 @@ PupShade also installs its own retro pack into `~/.local/share/pupshade/shaders/
 (original, MIT): **PS1** (240 lines, 15-bit colour, the PS1 dither), **N64** (smeared
 low-res, 16-bit colour), **Blocky** (chunky blocks with bevels and outlines) and
 **Handheld** (four dithered shades, four palettes). They change the picture, not the
-geometry, so the PS1's wobbly polygons are out of reach.
+geometry, so the PS1's wobbly polygons are out of reach. **Horror** turns any game cold, drained
+and dark, with fog that swallows the distance (needs depth), grain and a flickering light;
+**Depth View** shows the game's depth for checking Settings > Depth.
 
 Save the current list as a preset in the **Presets** tab. Presets are the same `[fx]`
 table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared.
