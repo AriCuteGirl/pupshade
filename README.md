@@ -151,6 +151,8 @@ is open; the mouse wheel goes to the menu then, so it scrolls. Remove it with `-
 MinGW is installed. Don't use it in games with anti-cheat.
 
 Keys and the pointer are read from the game's X server (XWayland or gamescope).
+Under gamescope, pass your display size (`gamescope -w 1920 -h 1080 -W 1920 -H 1080 ...`):
+without `-w/-h` the game gets a 1280x720 X screen and the menu pointer moves 1.5x faster.
 With a pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there are no hotkeys or menu
 yet and effects stay on. PupShade stays out of helper processes such as gamescope itself and
 Wine's `xalia.exe`.
