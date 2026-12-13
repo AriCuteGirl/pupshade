@@ -20,7 +20,10 @@ struct HelperState {
   uint32_t version;
   /// Nonzero while the menu is open: the helper hides input from the game.
   volatile uint32_t block_input;
-  uint32_t reserved;
+  /// Running total of mouse wheel movement the helper hid from the game, in
+  /// Windows units (120 per notch). Only the helper writes it; it wraps.
+  /// Was a reserved zero before, so an older helper simply never scrolls.
+  volatile int32_t wheel;
 };
 
 /// Lowercases `name` and replaces anything outside [a-z0-9._-] with '_', so it is
@@ -42,6 +45,10 @@ bool open(std::string_view exe_name);
 
 /// Tells the helper to hide (or stop hiding) input from the game.
 void set_block_input(bool block);
+
+/// Wheel notches (positive = away from the user) the helper saw since the
+/// previous call. 0 when there is no helper.
+float take_wheel();
 
 }  // namespace helper_channel
 }  // namespace pupshade

@@ -58,6 +58,7 @@ bool open_once(std::string_view exe_name) {
   }
   state = static_cast<HelperState*>(memory);
   state->block_input = 0;
+  state->wheel = 0;
   state->version = HelperState::kVersion;
   __atomic_store_n(&state->magic, HelperState::kMagic, __ATOMIC_RELEASE);
   std::atexit(remove_file);
@@ -74,6 +75,16 @@ bool open(std::string_view exe_name) {
 
 void set_block_input(bool block) {
   if (state != nullptr) __atomic_store_n(&state->block_input, block ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+float take_wheel() {
+  static int32_t last = 0;
+  if (state == nullptr) return 0.0f;
+  const int32_t total = __atomic_load_n(&state->wheel, __ATOMIC_ACQUIRE);
+  // Unsigned subtraction: the total wraps, the difference stays right.
+  const auto delta = static_cast<int32_t>(static_cast<uint32_t>(total) - static_cast<uint32_t>(last));
+  last = total;
+  return static_cast<float>(delta) / 120.0f;
 }
 
 }  // namespace pupshade::helper_channel

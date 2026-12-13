@@ -51,9 +51,11 @@
 
 ## Next
 - M4 step 5: Dying Light test on the owner's PC (SweetFX pack in <game>/reshade-shaders).
-- Mouse wheel in the menu: nothing delivers it yet (XQueryPointer has no wheel). Options:
-  helper forwards WM_MOUSEWHEEL via the shared page, or XInput2 raw events (libXi, new dep).
-  Scrollbar drag works meanwhile.
+- Mouse wheel (owner picked "helper forwards wheel", 2026-12-13): the dinput8 helper adds
+  hidden wheel turns (WM_MOUSEWHEEL, WM_INPUT, raw input buffer on 64-bit, DIMOUSESTATE lZ;
+  first source seen wins) to HelperState::wheel; the layer feeds the delta to ImGui. Layer
+  side verified on Xvfb by writing the page; helper compile-checked only (zig c++, both
+  targets). Native Linux games have no wheel (would need libXi). Verify in Dying Light.
 
 ## Gotchas
 - ReShadeFX SPIR-V is version 1.3: needs a Vulkan 1.1 device (DXVK/VKD3D need 1.3 anyway).

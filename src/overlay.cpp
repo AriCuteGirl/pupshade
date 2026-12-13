@@ -199,6 +199,7 @@ bool Overlay::build(const FrameState& frame) {
   }
   io.AddMouseButtonEvent(ImGuiMouseButton_Left, input.left_button);
   io.AddMouseButtonEvent(ImGuiMouseButton_Right, input.right_button);
+  if (input.wheel != 0.0f) io.AddMouseWheelEvent(0.0f, input.wheel);
   // While a new hotkey is being captured, the keys belong to that, not to navigation
   // (Enter would otherwise click the focused key button again).
   const auto key = [&](Key k) { return !frame.capturing && input.down(k); };

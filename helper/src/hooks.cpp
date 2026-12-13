@@ -6,6 +6,7 @@
 //   releases still arrive, so nothing stays stuck down afterwards
 // - DirectInput device state reads as idle and buffered data comes back empty
 // - raw input buffers come back empty
+// - wheel turns hidden this way go to the menu instead (see add_wheel)
 // - the cursor reads as frozen where it was, and the game cannot move it
 // - key state functions report every key up
 
@@ -32,6 +33,7 @@ using GetCursorPosFn = BOOL(WINAPI*)(LPPOINT);
 using SetCursorPosFn = BOOL(WINAPI*)(int, int);
 using GetKeyStateFn = SHORT(WINAPI*)(int);
 using GetKeyboardStateFn = BOOL(WINAPI*)(PBYTE);
+using GetRawInputDataFn = UINT(WINAPI*)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
 
 struct User32 {
   PeekMessageFn peek_a, peek_w;
@@ -41,7 +43,34 @@ struct User32 {
   SetCursorPosFn set_cursor;
   GetKeyStateFn async_key, key;
   GetKeyboardStateFn keyboard;
+  GetRawInputDataFn raw_data;  // not hooked; optional, only to read the wheel
 } user32{};
+
+// ---- wheel ---------------------------------------------------------------
+// Hidden input is dropped, but the menu still wants the wheel, which the Linux
+// layer cannot see by polling X. These pass hidden wheel turns to it.
+
+/// Wheel delta in one raw input record, or 0.
+int raw_wheel(const RAWINPUT& input) {
+  if (input.header.dwType != RIM_TYPEMOUSE) return 0;
+  if ((input.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) == 0) return 0;
+  return static_cast<SHORT>(input.data.mouse.usButtonData);
+}
+
+/// Called for a message that is being hidden from the game.
+void forward_wheel(const MSG& msg) {
+  if (msg.message == WM_MOUSEWHEEL) {
+    add_wheel(WheelSource::Message, GET_WHEEL_DELTA_WPARAM(msg.wParam));
+  } else if (msg.message == WM_INPUT && user32.raw_data != nullptr) {
+    RAWINPUT input{};
+    UINT size = sizeof(input);
+    const UINT read = user32.raw_data(reinterpret_cast<HRAWINPUT>(msg.lParam), RID_INPUT, &input, &size,
+                                      sizeof(RAWINPUTHEADER));
+    if (read != static_cast<UINT>(-1) && read >= sizeof(RAWINPUTHEADER)) {
+      add_wheel(WheelSource::RawInput, raw_wheel(input));
+    }
+  }
+}
 
 /// Messages hidden from the game while the menu is open. Releases are kept.
 bool is_blocked_message(UINT message) {
@@ -83,6 +112,7 @@ BOOL peek_filtered(PeekMessageFn real, LPMSG msg, HWND hwnd, UINT min, UINT max,
   for (;;) {
     const BOOL found = real(msg, hwnd, min, max, remove);
     if (!found || !is_blocked_message(msg->message) || !input_blocked()) return found;
+    forward_wheel(*msg);
     // Hidden: take it off the queue (if PM_NOREMOVE left it there) and look again.
     if ((remove & PM_REMOVE) == 0) {
       MSG discard;
@@ -102,6 +132,7 @@ BOOL get_filtered(GetMessageFn real, LPMSG msg, HWND hwnd, UINT min, UINT max) {
   for (;;) {
     const BOOL result = real(msg, hwnd, min, max);
     if (result <= 0 || !is_blocked_message(msg->message) || !input_blocked()) return result;
+    forward_wheel(*msg);
   }
 }
 
@@ -116,6 +147,16 @@ UINT WINAPI hook_raw_buffer(PRAWINPUT data, PUINT size, UINT header_size) {
   const UINT count = user32.raw_buffer(data, size, header_size);
   // Size queries (null buffer) and errors pass through; data is drained and dropped.
   if (data == nullptr || count == static_cast<UINT>(-1) || !input_blocked()) return count;
+#ifdef _WIN64
+  // 32-bit games get WOW64-shaped records here; not worth parsing for a wheel.
+  const RAWINPUT* record = data;
+  for (UINT i = 0; i < count; ++i) {
+    add_wheel(WheelSource::RawInput, raw_wheel(*record));
+    // NEXTRAWINPUTBLOCK, spelled out: records are 8-byte aligned on 64-bit.
+    const auto next = reinterpret_cast<ULONG_PTR>(record) + record->header.dwSize;
+    record = reinterpret_cast<const RAWINPUT*>((next + 7) & ~static_cast<ULONG_PTR>(7));
+  }
+#endif
   return 0;
 }
 
@@ -184,6 +225,7 @@ bool load_user32() {
   user32.async_key = reinterpret_cast<GetKeyStateFn>(get("GetAsyncKeyState"));
   user32.key = reinterpret_cast<GetKeyStateFn>(get("GetKeyState"));
   user32.keyboard = reinterpret_cast<GetKeyboardStateFn>(get("GetKeyboardState"));
+  user32.raw_data = reinterpret_cast<GetRawInputDataFn>(get("GetRawInputData"));
   return user32.peek_a && user32.peek_w && user32.get_a && user32.get_w && user32.raw_buffer &&
          user32.get_cursor && user32.set_cursor && user32.async_key && user32.key && user32.keyboard;
 }
@@ -298,6 +340,10 @@ HRESULT STDMETHODCALLTYPE hook_get_device_state(void* self, DWORD size, void* da
   if (real == nullptr) return E_FAIL;
   const HRESULT result = real(self, size, data);
   if (SUCCEEDED(result) && data != nullptr && input_blocked()) {
+    // A mouse in the default relative mode reports wheel turns since the last read in lZ.
+    if (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) {
+      add_wheel(WheelSource::DirectInput, static_cast<int>(static_cast<const DIMOUSESTATE*>(data)->lZ));
+    }
     ZeroMemory(data, size);
     // Joystick POVs read 0 as "up"; centred is 0xFFFFFFFF. DIJOYSTATE puts the
     // four POVs right after 8 LONG axes.

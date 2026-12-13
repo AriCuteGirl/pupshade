@@ -140,9 +140,9 @@ scripts/install-helper.sh "/path/to/steamapps/common/Dying Light"
 
 then add `WINEDLLOVERRIDES=dinput8=n,b` to the front of the launch options. It
 forwards everything to Wine's own dinput8 and only hides input while the menu
-is open. Remove it with `--uninstall`. Building it needs MinGW (Arch:
+is open; the mouse wheel goes to the menu then, so it scrolls. Remove it with `--uninstall`. Building it needs MinGW (Arch:
 `mingw-w64-gcc`, Debian/Ubuntu: `mingw-w64`); `install-user.sh` builds it when
-MinGW is installed. Don't use it in games with anti-cheat. Slider changes apply live; saving them per game arrives in M3.
+MinGW is installed. Don't use it in games with anti-cheat.
 
 Keys and the pointer are read from the game's X server (XWayland or gamescope).
 With a pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there are no hotkeys or menu

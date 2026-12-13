@@ -56,6 +56,9 @@ struct InputState {
   bool right_button = false;
   /// Printable ASCII typed since the previous poll, for text fields.
   std::string text;
+  /// Wheel notches since the previous poll (from the Windows helper; X polling
+  /// cannot see the wheel). Positive scrolls up.
+  float wheel = 0.0f;
 
   bool down(Key key) const { return keys[static_cast<size_t>(key)]; }
 };

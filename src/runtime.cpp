@@ -90,6 +90,7 @@ FrameState Runtime::begin_frame() {
 
   if (input_ != nullptr) {
     frame.input = input_->poll(menu_open.load());
+    frame.input.wheel = helper_channel::take_wheel();
     // Detectors always see the keys, so a key used while rebinding never fires later.
     const bool menu_pressed = menu_press_.update(frame.input.down(Key::Menu));
     const bool escape_pressed = escape_press_.update(frame.input.down(Key::Escape));
