@@ -5,7 +5,7 @@ Works with native Vulkan games and with DirectX 9 to 12 games running under Prot
 (through DXVK and VKD3D-Proton).
 
 > **Status: M2, in-game menu.** One built-in effect, *Clarity* (contrast-adaptive
-> sharpening plus vibrance). Press **Home** for the menu, **End** to toggle effects.
+> sharpening plus vibrance). Press **Home** for the menu, **Delete** to toggle effects.
 > See [Roadmap](#roadmap).
 
 ![PupShade menu over a game](docs/screenshots/menu.png)
@@ -57,7 +57,7 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 | `PUPSHADE_SHARPEN=0.6` | Sharpening strength, 0 to 1 |
 | `PUPSHADE_VIBRANCE=0.3` | Vibrance, -1 (muted) to 1 (vivid) |
 | `PUPSHADE_MENU_KEY=Home` | Menu key, any X11 key name (`F10`, `Insert`, ...) |
-| `PUPSHADE_TOGGLE_KEY=End` | Effects on/off key |
+| `PUPSHADE_TOGGLE_KEY=Delete` | Effects on/off key |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
 | `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
 | `PUPSHADE_INPUT_FILTER=0` | Don't hide input from Proton games while the menu is open |

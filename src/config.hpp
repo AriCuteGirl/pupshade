@@ -16,7 +16,7 @@ struct Config {
   /// PUPSHADE_MENU_KEY, an X11 keysym name such as Home, F10 or Scroll_Lock.
   std::string menu_key = "Home";
   /// PUPSHADE_TOGGLE_KEY, the key that turns effects on and off.
-  std::string toggle_key = "End";
+  std::string toggle_key = "Delete";
   /// PUPSHADE_MENU_OPEN=1 starts with the menu open (handy for screenshots and tests).
   bool start_menu_open = false;
   /// PUPSHADE_START_OFF=1 starts with effects off until the toggle key is pressed.

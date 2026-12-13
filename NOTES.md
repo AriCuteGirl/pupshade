@@ -8,7 +8,7 @@
   the effect (no 32-bit validation here); toggle verified on Xvfb with an XTest key hold.
 - M1 verified in Dying Light (owner log: effect ready 1920x1080, End/Home toggles).
 - M2 done in container: Dear ImGui menu, "soft glass, pink accent", macOS title-bar dots,
-  paw switch, own cursor. Home = menu, End = effects (ReShade convention). 6 tests pass
+  paw switch, own cursor. Home = menu, Delete = effects (owner has a 60% keyboard, no End). 6 tests pass
   under validation incl. 2 menu tests; 32-bit smoke with menu open passes; Xvfb + XTest:
   Home opens, clicking the switch turns effects off, End on, Esc closes.
 - NOT yet verified on a real GPU/game: owner to test M2 in Dying Light.
