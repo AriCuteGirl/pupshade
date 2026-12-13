@@ -691,13 +691,6 @@ void effect_settings(const Theme& theme, MenuModel& model, const settings::FxEnt
   }
   ImGui::PopTextWrapPos();
   ImGui::Dummy({0, theme.px(theme.space_xs)});
-  if (file != nullptr && file->loaded && model.values.contains(entry.file)) {
-    if (link_button(theme, model, "Reset to defaults")) {
-      model.values.erase(entry.file);
-      model.fx_changed = true;
-    }
-    ImGui::SameLine();
-  }
   ImGui::Unindent(theme.px(26.0f));
 }
 
@@ -815,9 +808,22 @@ bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
   bool remove = false;
   if (expanded) {
     effect_settings(theme, model, entry, file, width);
-    ImGui::Indent(theme.px(26.0f));
-    if (link_button(theme, model, "Remove from list", true)) remove = true;
-    ImGui::Unindent(theme.px(26.0f));
+    // One row of actions: Reset (when something changed) left, Remove right.
+    const float row_left = ImGui::GetCursorPosX() + theme.px(26.0f);
+    ImGui::SetCursorPosX(row_left);
+    if (file != nullptr && file->loaded && model.values.contains(entry.file)) {
+      if (link_button(theme, model, "Reset to defaults")) {
+        model.values.erase(entry.file);
+        model.fx_changed = true;
+      }
+      ImGui::SameLine();
+    }
+    const char* remove_label = "Remove from list";
+    ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+    const float remove_w = ImGui::CalcTextSize(remove_label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::PopFont();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_left + width - theme.px(26.0f) - remove_w));
+    if (link_button(theme, model, remove_label, true)) remove = true;
   }
   ImGui::PopID();
   return remove;
