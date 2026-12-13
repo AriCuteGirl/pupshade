@@ -46,6 +46,13 @@ struct User32 {
   GetRawInputDataFn raw_data;  // not hooked; optional, only to read the wheel
 } user32{};
 
+/// Logs once which ways the game reads input, so a missing wheel can be traced.
+void note_path(volatile LONG* seen, const char* what) {
+  if (InterlockedExchange(seen, 1) == 0)
+    log_line("info", "hiding %s from the game while the menu is open", what);
+}
+volatile LONG seen_messages = 0, seen_raw_buffer = 0, seen_di_state = 0, seen_di_data = 0, seen_wm_wheel = 0;
+
 // ---- wheel ---------------------------------------------------------------
 // Hidden input is dropped, but the menu still wants the wheel, which the Linux
 // layer cannot see by polling X. These pass hidden wheel turns to it.
@@ -59,7 +66,9 @@ int raw_wheel(const RAWINPUT& input) {
 
 /// Called for a message that is being hidden from the game.
 void forward_wheel(const MSG& msg) {
+  note_path(&seen_messages, "window messages");
   if (msg.message == WM_MOUSEWHEEL) {
+    note_path(&seen_wm_wheel, "WM_MOUSEWHEEL");
     add_wheel(WheelSource::Message, GET_WHEEL_DELTA_WPARAM(msg.wParam));
   } else if (msg.message == WM_INPUT && user32.raw_data != nullptr) {
     RAWINPUT input{};
@@ -147,6 +156,7 @@ UINT WINAPI hook_raw_buffer(PRAWINPUT data, PUINT size, UINT header_size) {
   const UINT count = user32.raw_buffer(data, size, header_size);
   // Size queries (null buffer) and errors pass through; data is drained and dropped.
   if (data == nullptr || count == static_cast<UINT>(-1) || !input_blocked()) return count;
+  note_path(&seen_raw_buffer, "the raw input buffer");
 #ifdef _WIN64
   // 32-bit games get WOW64-shaped records here; not worth parsing for a wheel.
   const RAWINPUT* record = data;
@@ -340,6 +350,7 @@ HRESULT STDMETHODCALLTYPE hook_get_device_state(void* self, DWORD size, void* da
   if (real == nullptr) return E_FAIL;
   const HRESULT result = real(self, size, data);
   if (SUCCEEDED(result) && data != nullptr && input_blocked()) {
+    note_path(&seen_di_state, "DirectInput device state");
     // A mouse in the default relative mode reports wheel turns since the last read in lZ.
     if (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) {
       add_wheel(WheelSource::DirectInput, static_cast<int>(static_cast<const DIMOUSESTATE*>(data)->lZ));
@@ -355,13 +366,56 @@ HRESULT STDMETHODCALLTYPE hook_get_device_state(void* self, DWORD size, void* da
   return result;
 }
 
+/// Mouse devices the game created, so buffered data can be read as mouse data
+/// (offset 8 is the wheel only in the mouse formats).
+void* volatile mouse_devices[kMaxVtables];
+
+void remember_mouse(void* device) {
+  for (auto& slot : mouse_devices) {
+    if (InterlockedCompareExchangePointer(&slot, device, nullptr) == nullptr) return;
+  }
+}
+
+bool is_mouse(void* device) {
+  for (void* slot : mouse_devices) {
+    if (slot == device) return true;
+  }
+  return false;
+}
+
+bool is_mouse_guid(REFGUID guid) {
+  // GUID_SysMouse, GUID_SysMouseEm and GUID_SysMouseEm2, spelled out to avoid dxguid.
+  static const GUID kMice[] = {
+      {0x6F1D2B60, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}},
+      {0x6F1D2B80, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}},
+      {0x6F1D2B81, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}},
+  };
+  for (const GUID& mouse : kMice) {
+    if (std::memcmp(&guid, &mouse, sizeof(GUID)) == 0) return true;
+  }
+  return false;
+}
+
 HRESULT STDMETHODCALLTYPE hook_get_device_data(void* self, DWORD object_size, void* data, DWORD* count,
                                                DWORD flags) {
   auto real = reinterpret_cast<GetDeviceDataFn>(original_for(data_originals, self));
   if (real == nullptr) return E_FAIL;
   const HRESULT result = real(self, object_size, data, count, flags);
   // The buffer is drained as usual, then reported empty.
-  if (SUCCEEDED(result) && count != nullptr && input_blocked()) *count = 0;
+  if (SUCCEEDED(result) && count != nullptr && input_blocked()) {
+    note_path(&seen_di_data,
+              is_mouse(self) ? "DirectInput buffered mouse data" : "DirectInput buffered data");
+    // Peeking (DIGDD_PEEK) leaves the data queued; count it when it is taken.
+    if (data != nullptr && (flags & DIGDD_PEEK) == 0 && object_size >= sizeof(DIDEVICEOBJECTDATA_DX3) &&
+        is_mouse(self)) {
+      for (DWORD i = 0; i < *count; ++i) {
+        const auto* item =
+            reinterpret_cast<const DIDEVICEOBJECTDATA_DX3*>(static_cast<const BYTE*>(data) + i * object_size);
+        if (item->dwOfs == DIMOFS_Z) add_wheel(WheelSource::DirectInput, static_cast<LONG>(item->dwData));
+      }
+    }
+    *count = 0;
+  }
   return result;
 }
 
@@ -370,6 +424,7 @@ HRESULT STDMETHODCALLTYPE hook_create_device(void* self, REFGUID guid, void** de
   if (real == nullptr) return E_FAIL;
   const HRESULT result = real(self, guid, device, outer);
   if (SUCCEEDED(result) && device != nullptr && *device != nullptr) {
+    if (is_mouse_guid(guid)) remember_mouse(*device);
     hook_method(state_originals, *device, kGetDeviceState, reinterpret_cast<void*>(&hook_get_device_state));
     hook_method(data_originals, *device, kGetDeviceData, reinterpret_cast<void*>(&hook_get_device_data));
   }

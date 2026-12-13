@@ -145,6 +145,10 @@ void add_wheel(WheelSource source, int delta) {
   // counting only the first kind seen keeps one notch one notch.
   const LONG first = InterlockedCompareExchange(&wheel_source, id, 0);
   if (first != 0 && first != id) return;
+  if (first == 0) {
+    static const char* const kNames[] = {"", "window messages", "raw input", "DirectInput"};
+    log_line("info", "menu wheel: reading it from %s", kNames[id >= 1 && id <= 3 ? id : 0]);
+  }
   static_assert(sizeof(LONG) == sizeof(state->wheel));
   InterlockedExchangeAdd(reinterpret_cast<volatile LONG*>(&state->wheel), delta);
 }
