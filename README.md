@@ -102,6 +102,12 @@ In the menu, drag a row's grip to reorder, click its name for its settings, and 
 **Add shaders** at the bottom of the tab to search the shader folders. **Settings** shows
 the folders and looks again for new files.
 
+PupShade also installs its own retro pack into `~/.local/share/pupshade/shaders/PupShade`
+(original, MIT): **PS1** (240 lines, 15-bit colour, the PS1 dither), **N64** (smeared
+low-res, 16-bit colour), **Blocky** (chunky blocks with bevels and outlines) and
+**Handheld** (four dithered shades, four palettes). They change the picture, not the
+geometry, so the PS1's wobbly polygons are out of reach.
+
 Save the current list as a preset in the **Presets** tab. Presets are the same `[fx]`
 table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared. Effects that need the depth buffer (SSAO, depth of field) run without
 depth for now.

@@ -151,3 +151,7 @@ configure_file(
 )
 
 subdir('tests')
+
+# PupShade's own shaders (original, MIT): installed into the user shader folder,
+# where the menu's Add shaders list finds them under PupShade/.
+install_subdir('shaders/PupShade', install_dir: get_option('datadir') / 'pupshade' / 'shaders')

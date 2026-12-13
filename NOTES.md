@@ -110,6 +110,9 @@
   files (XCURSOR_THEME / kcminputrc / default index.theme, Inherits=, /run/host/usr under
   pressure-vessel); arrow, hand, text, move as ImGui user textures. Built-in pink arrow if
   none found.
+- Retro pack (owner asked, 2026-12-13): shaders/PupShade/{PS1,N64,Blocky,Handheld}.fx +
+  Retro.fxh, self-contained (no ReShade.fxh), installed by meson to
+  <datadir>/pupshade/shaders/PupShade. All compile and run on lavapipe, 0 errors.
 - gamescope without -w/-h: X screen 1280x720 but the game window can be 1080p; the X
   pointer stops at the screen edge, so input maps the pointer over min(window, screen).
 - ReShade.fxh declares a depth texture for every shader: "needs depth" = a pass samples it.
