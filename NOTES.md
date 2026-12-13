@@ -106,5 +106,7 @@
 - Menu preview for screenshots: an Xlib + Vulkan test app on Xvfb (not in the repo).
 - xdotool clicks on Xvfb need mousedown, sleep 0.3, mouseup: input is polled per frame and
   lavapipe frames are slow. Same for typed keys (keydown, sleep 0.12, keyup).
+- gamescope without -w/-h: X screen 1280x720 but the game window can be 1080p; the X
+  pointer stops at the screen edge, so input maps the pointer over min(window, screen).
 - ReShade.fxh declares a depth texture for every shader: "needs depth" = a pass samples it.
 - xdotool keydown does not hold keys on Xvfb (released on exit); hold via an XTest client.

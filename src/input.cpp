@@ -227,6 +227,19 @@ InputState X11Input::poll(bool with_pointer) {
   if (x11_->query_pointer(x11_->display, window_, &root, &child, &root_x, &root_y, &x, &y, &mask) != 0 &&
       x11_->get_geometry(x11_->display, window_, &root, &pos_x, &pos_y, &width, &height, &border, &depth) !=
           0) {
+    // gamescope without -w/-h gives the game a 1280x720 X screen but lets it
+    // make a bigger window, then scales that window to the display. The X
+    // pointer stops at the screen edge, so the screen, not the window, is the
+    // span the pointer covers, and it maps onto the whole picture.
+    int root_pos_x = 0, root_pos_y = 0;
+    unsigned root_width = 0, root_height = 0, root_border = 0, root_depth = 0;
+    X11::Window root_root = 0;
+    if (x11_->get_geometry(x11_->display, root, &root_root, &root_pos_x, &root_pos_y, &root_width,
+                           &root_height, &root_border, &root_depth) != 0 &&
+        root_width > 0 && root_height > 0) {
+      width = std::min(width, root_width);
+      height = std::min(height, root_height);
+    }
     state.window_width = static_cast<float>(width);
     state.window_height = static_cast<float>(height);
     state.has_pointer = x >= 0 && y >= 0 && x < static_cast<int>(width) && y < static_cast<int>(height);
