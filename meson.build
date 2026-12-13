@@ -42,13 +42,33 @@ endforeach
 # Pure logic, shared with the unit tests.
 core_sources = files(
   'src/config.cpp',
+  'src/fx_compiler.cpp',
   'src/keybind.cpp',
   'src/log.cpp',
   'src/process.cpp',
   'src/settings.cpp',
 )
 # toml++ (MIT, vendored single header at v3.5.1) reads the settings files.
-core_inc = include_directories('third_party/tomlplusplus', is_system: true)
+# ReShadeFX (BSD-3, vendored from ReShade v6.8.0) compiles .fx effects to
+# SPIR-V; it needs spirv.hpp and GLSL.std.450.h from SPIRV-Headers (MIT).
+core_inc = include_directories('third_party/tomlplusplus', 'third_party/reshadefx',
+                               'third_party/spirv-headers', is_system: true)
+reshadefx = static_library(
+  'reshadefx',
+  files(
+    'third_party/reshadefx/effect_codegen_spirv.cpp',
+    'third_party/reshadefx/effect_expression.cpp',
+    'third_party/reshadefx/effect_lexer.cpp',
+    'third_party/reshadefx/effect_parser_exp.cpp',
+    'third_party/reshadefx/effect_parser_stmt.cpp',
+    'third_party/reshadefx/effect_preprocessor.cpp',
+    'third_party/reshadefx/effect_symbol_table.cpp',
+  ),
+  include_directories: core_inc,
+  gnu_symbol_visibility: 'hidden',
+  pic: true,
+  override_options: ['warning_level=0', 'werror=false'],
+)
 
 layer_sources = core_sources + files(
   'src/dispatch.cpp',
@@ -95,7 +115,7 @@ layer = shared_library(
     '-DPUPSHADE_FONT_DIR="' + meson.current_source_dir() / 'assets' / 'fonts' + '"',
   ] + imgui_args,
   include_directories: [imgui_inc, core_inc],
-  link_with: imgui,
+  link_with: [imgui, reshadefx],
   gnu_symbol_visibility: 'hidden',
   # Games run inside the Steam Linux Runtime container, whose libstdc++ may be
   # older or newer than ours. Linking the C++ runtime statically (and keeping

@@ -20,8 +20,15 @@
   rebind to Ctrl+F9 saved; F9 alone ignored, Ctrl+F9 closes; bad file shows banner,
   fixed file clears it. Unit tests cover parse/save/reload on 64 and 32-bit.
 
+- M4 in progress (owner approved 2026-12-13: vendored ReShadeFX v6.8.0 + SPIRV-Headers,
+  shaders from ~/.local/share/pupshade/shaders + game-dir reshade-shaders, left sidebar menu,
+  color-only, depth in M5). Step 1 done: src/fx_compiler compiles .fx to SPIR-V; unit tests
+  on 64/32-bit. All .fx in reshade-shaders slim, SweetFX, prod80, qUINT compile; their SPIR-V
+  passes spirv-val --target-env vulkan1.1 (208 modules).
+
 ## Next
-- Next milestone: M4 ReShade FX (vendored ReShadeFX compiler), menu grows tabs/effect list.
+- M4 step 2: fx_runtime (Vulkan resources, chain after Clarity, worker-thread compile, smoke
+  test). Then 3: discovery/settings/presets; 4: sidebar menu, Effects + Presets tabs.
 - Plan doc still needs: key rebinding (done in M3), anti-cheat safe mode (M5).
 - M5 idea (owner interested): anti-cheat safe mode (no helper, no input filter, no depth
   online, badge in menu). Helper must not be used in EAC games (e.g. DBD).
@@ -29,6 +36,10 @@
   open/close animation, gamepad navigation.
 
 ## Gotchas
+- ReShadeFX SPIR-V is version 1.3: needs a Vulkan 1.1 device (DXVK/VKD3D need 1.3 anyway).
+  Bindings: set 0 binding 0 = uniform block, set 1 = combined samplers, set 2 = storage images;
+  per-entry-point binding numbers are in pass.texture_bindings[].entry_point_binding.
+- Strip a UTF-8 BOM before preprocessing (DisplayDepth.fx has one).
 - i386 x87: a float literal compares with extended precision (FLT_EVAL_METHOD 2); compare
   against a stored float in tests.
 - ImGui asserts if SetCursorPos extends a window with no item after it: add a Dummy.

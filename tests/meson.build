@@ -1,7 +1,8 @@
 # Unit tests run everywhere; the smoke tests need a Vulkan loader and a
 # driver with VK_EXT_headless_surface (Mesa lavapipe works in CI).
 unit_test = executable('unit_test', 'unit_test.cpp', core_sources,
-  include_directories: [include_directories('../src'), core_inc])
+  include_directories: [include_directories('../src'), core_inc], link_with: reshadefx,
+  cpp_args: '-DPUPSHADE_TEST_FX_DIR="' + meson.current_source_dir() / 'fx' + '"')
 test('unit', unit_test)
 
 vulkan_dep = dependency('vulkan', required: false)

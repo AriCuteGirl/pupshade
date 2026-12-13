@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "config.hpp"
+#include "fx_compiler.hpp"
 #include "input.hpp"
 #include "keybind.hpp"
 #include "log.hpp"
@@ -183,6 +184,66 @@ void test_settings_file() {
   fs::remove_all(dir);
 }
 
+pupshade::fx::CompileOptions fx_options() {
+  pupshade::fx::CompileOptions options;
+  options.width = 1920;
+  options.height = 1080;
+  options.application = "DyingLightGame";
+  return options;
+}
+
+void test_fx_two_pass() {
+  namespace fx = pupshade::fx;
+  const fx::CompileResult result = fx::compile(PUPSHADE_TEST_FX_DIR "/two_pass.fx", fx_options());
+  expect(result.effect.has_value(), "two_pass.fx compiles");
+  if (!result.effect) {
+    std::fprintf(stderr, "%s", result.errors.c_str());
+    return;
+  }
+  const fx::CompiledEffect& effect = *result.effect;
+  expect(!effect.uses_depth, "two_pass.fx does not use depth");
+  expect(effect.module.techniques.size() == 1, "one technique");
+  expect(effect.module.techniques[0].passes.size() == 2, "two passes");
+  expect(effect.module.techniques[0].passes[0].render_target_names[0] == "V__HalfTex", "pass 1 renders to HalfTex");
+  expect(effect.module.uniforms.size() == 3, "three uniforms");
+  bool found_half = false;
+  for (const reshadefx::texture& texture : effect.module.textures) {
+    if (texture.unique_name == "V__HalfTex") found_half = texture.width == 960 && texture.height == 540;
+  }
+  expect(found_half, "BUFFER_WIDTH/HEIGHT reach texture sizes");
+  for (const auto& [entry_point, type] : effect.module.entry_points) {
+    const fx::Shader* shader = effect.find_shader(entry_point);
+    expect(shader != nullptr && !shader->spirv.empty() && shader->spirv[0] == 0x07230203,
+           "every entry point has SPIR-V");
+  }
+}
+
+void test_fx_depth_and_errors() {
+  namespace fx = pupshade::fx;
+  const fx::CompileResult depth = fx::compile(PUPSHADE_TEST_FX_DIR "/depth.fx", fx_options());
+  expect(depth.effect && depth.effect->uses_depth, "depth.fx is flagged as needing depth");
+
+  const fx::CompileResult broken = fx::compile(PUPSHADE_TEST_FX_DIR "/broken.fx", fx_options());
+  expect(!broken.effect, "broken.fx fails");
+  expect(broken.errors.find("undefined_thing") != std::string::npos, "error names the bad identifier");
+
+  const fx::CompileResult missing = fx::compile(PUPSHADE_TEST_FX_DIR "/nope.fx", fx_options());
+  expect(!missing.effect && !missing.errors.empty(), "missing file reports an error");
+
+  const fx::CompileResult bom = fx::compile_source(
+      "\xEF\xBB\xBF#include \"common.fxh\"\n"
+      "float4 P(float4 p : SV_Position, float2 uv : TEXCOORD) : SV_Target { return 1; }\n"
+      "technique T { pass { VertexShader = PostProcessVS; PixelShader = P; } }\n",
+      PUPSHADE_TEST_FX_DIR "/inline.fx", fx_options());
+  expect(bom.effect.has_value(), "a UTF-8 byte order mark is skipped");
+
+  fx::CompileOptions with_macro = fx_options();
+  with_macro.macros = {{"FORCE_FAIL", "1"}};
+  const fx::CompileResult macro = fx::compile_source("#if FORCE_FAIL\n#error \"user macro\"\n#endif\n",
+                                                     "inline.fx", with_macro);
+  expect(!macro.effect && macro.errors.find("user macro") != std::string::npos, "user macros reach the source");
+}
+
 }  // namespace
 
 int main() {
@@ -194,6 +255,8 @@ int main() {
   test_keybind();
   test_settings_parse();
   test_settings_file();
+  test_fx_two_pass();
+  test_fx_depth_and_errors();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }

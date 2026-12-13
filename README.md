@@ -153,6 +153,7 @@ src/effect.*        Per-present work: effect pass, then the menu on top
 src/overlay.*       Menu renderer: Dear ImGui context and Vulkan backend
 src/ui.*            Menu design: theme tokens, widgets, layout
 src/fonts.*         Inter, embedded into the library at build time
+src/fx_compiler.*   ReShade FX (.fx) to SPIR-V, via the vendored ReShadeFX compiler
 src/shaders/        GLSL sources, compiled to SPIR-V at build time
 src/runtime.*       Process-wide state: config, hotkeys, live settings, frame timing
 src/input.*         Keyboard and pointer via libX11, loaded at runtime
@@ -172,6 +173,8 @@ scripts/            User install and uninstall
 tests/              Unit test and loader smoke tests
 third_party/imgui/  Dear ImGui v1.93.1 (MIT), unmodified
 third_party/tomlplusplus/  toml++ v3.5.1 (MIT), single header, unmodified
+third_party/reshadefx/  ReShadeFX compiler from ReShade v6.8.0 (BSD-3), SPIR-V backend only, unmodified
+third_party/spirv-headers/  spirv.hpp + GLSL.std.450.h from SPIRV-Headers 7845730 (MIT), unmodified
 assets/fonts/       Inter (SIL OFL 1.1)
 ```
 
@@ -195,4 +198,6 @@ switch it off automatically in those games.
 ## License
 
 PupShade is [MIT](LICENSE). Bundled: [Dear ImGui](third_party/imgui/LICENSE.txt) (MIT),
-[toml++](third_party/tomlplusplus/LICENSE) (MIT) and the [Inter](assets/fonts/OFL.txt) typeface (SIL Open Font License 1.1).
+[toml++](third_party/tomlplusplus/LICENSE) (MIT), the
+[ReShadeFX compiler](third_party/reshadefx/LICENSE.md) (BSD-3-Clause),
+[SPIRV-Headers](third_party/spirv-headers/LICENSE) (MIT) and the [Inter](assets/fonts/OFL.txt) typeface (SIL Open Font License 1.1).
