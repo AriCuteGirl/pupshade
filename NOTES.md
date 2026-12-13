@@ -49,6 +49,14 @@
   time, shader folders, rescan. Verified on Xvfb: toggle, reorder, add, type + save + load a
   preset, rescan all autosave to the game TOML; validation 0 errors.
 
+- M5 decisions (owner, 2026-12-13, "all recommended"): depth = ReShade-style (full-size
+  depth buffer with most draws, copied before clears); HUD = run effects when the game stops
+  drawing 3D (per-game switch off); anti-cheat = PupShade off when EAC/BattlEye files are
+  found, PUPSHADE_ALLOW_ANTICHEAT=1 overrides.
+- M5 step 1 done: src/anticheat (game dir up to steamapps/common/<game>, 4 levels).
+- Test manifest for Xvfb runs: build/x86_64/tests/pupshade.test.json (the root one is the
+  install manifest after a reconfigure).
+
 ## Next
 - M4 step 5: Dying Light test on the owner's PC (SweetFX pack in <game>/reshade-shaders).
 - Mouse wheel (owner picked "helper forwards wheel", 2026-12-13): the dinput8 helper adds

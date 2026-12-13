@@ -41,6 +41,7 @@ endforeach
 
 # Pure logic, shared with the unit tests.
 core_sources = files(
+  'src/anticheat.cpp',
   'src/config.cpp',
   'src/cursor_theme.cpp',
   'src/fx_catalog.cpp',

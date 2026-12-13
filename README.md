@@ -129,6 +129,7 @@ you change something in the menu).
 | `PUPSHADE_TOGGLE_KEY=Delete` | Effects on/off key, same format |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
 | `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
+| `PUPSHADE_ALLOW_ANTICHEAT=1` | Run in a game that ships EasyAntiCheat or BattlEye (off by default) |
 | `PUPSHADE_INPUT_FILTER=0` | Don't hide input from Proton games while the menu is open |
 | `PUPSHADE_FX=/a/Vibrance.fx:/b/SMAA.fx` | Load these ReShade FX files, every technique on (preview; the menu replaces it) |
 
@@ -195,6 +196,7 @@ src/ui.*            Menu design: theme tokens, widgets, layout
 src/fonts.*         Inter, embedded into the library at build time
 src/fx_compiler.*   ReShade FX (.fx) to SPIR-V, via the vendored ReShadeFX compiler
 src/fx_uniforms.*   FX uniform block: UI annotations, user values, timer/frame/mouse sources
+src/anticheat.*     Spots EasyAntiCheat / BattlEye next to the game
 src/cursor_theme.*  Reads the desktop's Xcursor theme for the menu's pointer
 src/fx_catalog.*    Shader folders, file names, the effect state the menu shows
 src/fx_runtime.*    FX on the GPU: textures, passes, the effect chain, background loading
@@ -235,10 +237,11 @@ assets/fonts/       Inter (SIL OFL 1.1)
 
 ## Anti-cheat
 
-Don't enable PupShade in online games with anti-cheat (EasyAntiCheat, BattlEye)
-unless the game explicitly allows post-processing tools. The menu's input filter
-already turns itself off when it sees an anti-cheat module. A later milestone will
-switch it off automatically in those games.
+PupShade switches itself off in games that ship EasyAntiCheat or BattlEye (it looks for
+their files in the game's folder, up to the game's root), and logs why. Anti-cheat can
+treat a graphics layer as cheating. If a game explicitly allows post-processing tools,
+`PUPSHADE_ALLOW_ANTICHEAT=1` in its launch options runs PupShade anyway, at your own risk.
+Never put the input helper (dinput8.dll) into such a game.
 
 ## License
 

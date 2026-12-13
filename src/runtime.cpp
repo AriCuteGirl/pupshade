@@ -3,6 +3,7 @@
 #include <format>
 #include <tuple>
 
+#include "anticheat.hpp"
 #include "helper_channel.hpp"
 #include "input_filter.hpp"
 #include "log.hpp"
@@ -20,6 +21,23 @@ Runtime::Runtime() : identity_(process::current()) {
     active_ = false;
     log::debug("'{}' is a helper process; passing through", process::label(identity_));
     return;
+  }
+  // Under Proton the working folder is the game's .exe folder.
+  std::error_code cwd_error;
+  const std::filesystem::path game_dir = std::filesystem::current_path(cwd_error);
+  if (const auto found = cwd_error ? std::nullopt : anticheat::detect(game_dir)) {
+    if (!anticheat::allowed_by_user()) {
+      active_ = false;
+      log::warn(
+          "{} found in {}: PupShade stays off in this game. Anti-cheat may treat a graphics layer as "
+          "cheating. PUPSHADE_ALLOW_ANTICHEAT=1 overrides this, at your own risk.",
+          found->name, found->where.string());
+      return;
+    }
+    log::warn(
+        "{} found in {}, running anyway because PUPSHADE_ALLOW_ANTICHEAT=1. Don't use the input "
+        "helper here.",
+        found->name, found->where.string());
   }
 
   settings::Settings from_files;

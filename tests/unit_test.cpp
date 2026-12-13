@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "anticheat.hpp"
 #include "config.hpp"
 #include "cursor_theme.hpp"
 #include "fx_catalog.hpp"
@@ -474,6 +475,27 @@ void test_cursor_theme() {
   fs::remove_all(dir);
 }
 
+void test_anticheat() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / ("pupshade-ac-" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  const fs::path game = root / "steamapps/common/Game";
+  const fs::path bin = game / "Binaries/Win64";
+  fs::create_directories(bin);
+  expect(!pupshade::anticheat::detect(bin), "anticheat: clean game");
+  fs::create_directories(game / "EasyAntiCheat");
+  const auto found = pupshade::anticheat::detect(bin);
+  expect(found && found->name == "EasyAntiCheat" && found->where == game, "anticheat: EAC at the game root");
+  fs::remove_all(game / "EasyAntiCheat");
+  std::ofstream(bin / "BEClient_x64.DLL") << "";
+  expect(pupshade::anticheat::detect(bin) && pupshade::anticheat::detect(bin)->name == "BattlEye",
+         "anticheat: BattlEye, any case");
+  fs::remove(bin / "BEClient_x64.DLL");
+  fs::create_directories(root / "steamapps/common/EasyAntiCheat");  // outside the game: not ours
+  expect(!pupshade::anticheat::detect(bin), "anticheat: stops at the game root");
+  fs::remove_all(root);
+}
+
 }  // namespace
 
 int main() {
@@ -491,6 +513,7 @@ int main() {
   test_fx_settings();
   test_fx_presets_and_catalog();
   test_cursor_theme();
+  test_anticheat();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }
