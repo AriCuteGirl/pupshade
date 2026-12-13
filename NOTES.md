@@ -54,11 +54,21 @@
   drawing 3D (per-game switch off); anti-cheat = PupShade off when EAC/BattlEye files are
   found, PUPSHADE_ALLOW_ANTICHEAT=1 overrides.
 - M5 step 1 done: src/anticheat (game dir up to steamapps/common/<game>, 4 levels).
+- HUD changed (owner picked "HUD boxes you draw in menu", 2026-12-13): DXVK draws HUD and
+  3D in one render pass, so there is no clean cut point. Instead [hud] boxes (max 7, push
+  constants); the Clarity/output pass loads the game frame and discards inside boxes.
+- M5 depth done: src/depth (tracker, hooks, copy at end of pass), src/depth_input (copy ->
+  chain R32F at chain size, rebind waits all frame fences), [depth] -> RESHADE_DEPTH_* macros
+  (reload on change), Settings > Depth card, PupShade/DepthView.fx. Smoke test draws a D32
+  pass; Xvfb app (/tmp/xapp, XAPP_DEPTH=1) showed 0.1..0.9 depth slope read back right.
 - Test manifest for Xvfb runs: build/x86_64/tests/pupshade.test.json (the root one is the
   install manifest after a reconfigure).
 
 ## Next
-- M4 step 5: Dying Light test on the owner's PC (SweetFX pack in <game>/reshade-shaders).
+- M5 test in Dying Light: Depth View near-dark/far-bright, Settings > Depth status, HUD boxes
+  over the HUD. Untested on real DXVK: depth choice heuristics, D24S8 copies, NVIDIA.
+- Possible: skip the depth conversion pass when no enabled effect uses depth (done: only
+  loaded effects with uses_depth trigger it).
 - Mouse wheel (owner picked "helper forwards wheel", 2026-12-13): the dinput8 helper adds
   hidden wheel turns (WM_MOUSEWHEEL, WM_INPUT, raw input buffer on 64-bit, DIMOUSESTATE lZ;
   first source seen wins) to HelperState::wheel; the layer feeds the delta to ImGui. Layer
@@ -66,6 +76,9 @@
   targets). Native Linux games have no wheel (would need libXi). Verify in Dying Light.
 
 ## Gotchas
+- Don't wait on all frame fences after this frame's fence was reset (deadlock): sync_depth
+  runs before the per-frame wait/reset in Effect::submit.
+- Our own Cmd* calls go through device_.vk (next layer), so the depth tracker never counts them.
 - ReShadeFX SPIR-V is version 1.3: needs a Vulkan 1.1 device (DXVK/VKD3D need 1.3 anyway).
   Bindings: set 0 binding 0 = uniform block, set 1 = combined samplers, set 2 = storage images;
   per-entry-point binding numbers are in pass.texture_bindings[].entry_point_binding.

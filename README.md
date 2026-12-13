@@ -4,8 +4,8 @@ Post-processing, overlays and an in-game menu for Linux games, as a Vulkan layer
 Works with native Vulkan games and with DirectX 9 to 12 games running under Proton
 (through DXVK and VKD3D-Proton).
 
-> **Status: M4, ReShade FX shaders.** Runs ReShade `.fx` shaders (colour only for now;
-> depth comes in M5) plus the built-in *Clarity* (sharpening and vibrance; add it from **Add shaders**). Press **Home**
+> **Status: M5, depth and HUD boxes.** Runs ReShade `.fx` shaders, with the game's depth buffer,
+> plus the built-in *Clarity* (sharpening and vibrance; add it from **Add shaders**). Press **Home**
 > for the menu, **Delete** to toggle effects.
 > See [Roadmap](#roadmap).
 
@@ -66,6 +66,16 @@ enabled = true
 sharpen = 0.6    # 0 to 1
 vibrance = 0.3   # -1 to 1
 
+[depth]                # how the game stores depth (Settings > Depth)
+reversed = true
+upside_down = false
+logarithmic = false
+far_plane = 1000.0
+
+[hud]                  # boxes effects leave alone (Effects > Keep the HUD clean)
+enabled = true
+boxes = [[0.0, 0.85, 0.25, 1.0]]   # left, top, right, bottom in 0..1 of the screen
+
 [keys]
 menu = "Home"          # X11 key names, optionally with Ctrl+, Shift+, Alt+, Super+
 effects = "Delete"     # e.g. "Ctrl+F10"
@@ -109,8 +119,23 @@ low-res, 16-bit colour), **Blocky** (chunky blocks with bevels and outlines) and
 geometry, so the PS1's wobbly polygons are out of reach.
 
 Save the current list as a preset in the **Presets** tab. Presets are the same `[fx]`
-table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared. Effects that need the depth buffer (SSAO, depth of field) run without
-depth for now.
+table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared.
+
+### Depth
+
+Shaders that use depth (depth of field, MXAO, fog, outlines) get the game's own depth
+buffer: PupShade watches the game draw, picks the full-size depth buffer with the most
+draws (like ReShade) and copies it before the game clears it. **Settings > Depth** shows
+which one it found. To check it, add **Depth View** from the PupShade pack: near things
+should be dark and far things bright. If it looks inverted or flipped, switch
+*Reversed* or *Upside down* (these are ReShade's `RESHADE_DEPTH_INPUT_*` settings).
+
+### Keep the HUD clean
+
+Effects normally run over the whole picture, HUD included. In **Effects > Keep the HUD
+clean**, click *Draw boxes* and drag boxes over the health bar, minimap or chat: inside
+them the game's picture shows without effects, so text stays sharp. Drag a box to move
+it, a corner to resize, the X to remove. Up to 7 boxes, saved per game.
 
 ### Environment variables
 
@@ -231,8 +256,8 @@ assets/fonts/       Inter (SIL OFL 1.1)
 2. **M1** One built-in effect pass, hotkey toggle. *(done)*
 3. **M2** In-game menu (Dear ImGui), mouse and keyboard. *(done)*
 4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(done)*
-5. **M4** ReShade FX effects, tabbed menu, presets.
-6. **M5** Depth buffer access (flagged), anti-cheat guard.
+5. **M4** ReShade FX effects, tabbed menu, presets. *(done)*
+6. **M5** Depth buffer access, HUD boxes, anti-cheat guard. *(done, testing)*
 7. **M6** Design polish: themes, presets, split-screen compare.
 
 ## Anti-cheat
