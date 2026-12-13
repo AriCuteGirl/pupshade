@@ -79,6 +79,8 @@ class X11Input {
 
  private:
   struct X11;
+  /// An invisible cursor, created on first use; 0 if that failed.
+  unsigned long blank_cursor();
   X11Input(std::unique_ptr<X11> x11, std::array<unsigned char, static_cast<size_t>(Key::Count)> keycodes);
 
   std::unique_ptr<X11> x11_;

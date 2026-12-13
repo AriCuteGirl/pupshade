@@ -27,8 +27,15 @@ struct X11Input::X11 {
   int (*ungrab_keyboard)(Display*, unsigned long) = nullptr;
   int (*ungrab_pointer)(Display*, unsigned long) = nullptr;
   int (*flush)(Display*) = nullptr;
+  unsigned long (*create_bitmap)(Display*, Window, const char*, unsigned, unsigned) = nullptr;
+  unsigned long (*create_pixmap_cursor)(Display*, unsigned long, unsigned long, void*, void*, unsigned,
+                                        unsigned) = nullptr;
+  int (*free_pixmap)(Display*, unsigned long) = nullptr;
+  int (*free_cursor)(Display*, unsigned long) = nullptr;
+  unsigned long blank_cursor = 0;
 
   ~X11() {
+    if (display != nullptr && blank_cursor != 0) free_cursor(display, blank_cursor);
     if (display != nullptr) close_display(display);
     if (library != nullptr) dlclose(library);
   }
@@ -79,7 +86,10 @@ std::unique_ptr<X11Input> X11Input::open(std::string_view menu_key, std::string_
       load_symbol(lib, "XGrabKeyboard", x11->grab_keyboard) &&
       load_symbol(lib, "XGrabPointer", x11->grab_pointer) &&
       load_symbol(lib, "XUngrabKeyboard", x11->ungrab_keyboard) &&
-      load_symbol(lib, "XUngrabPointer", x11->ungrab_pointer) && load_symbol(lib, "XFlush", x11->flush);
+      load_symbol(lib, "XUngrabPointer", x11->ungrab_pointer) && load_symbol(lib, "XFlush", x11->flush) &&
+      load_symbol(lib, "XCreateBitmapFromData", x11->create_bitmap) &&
+      load_symbol(lib, "XCreatePixmapCursor", x11->create_pixmap_cursor) &&
+      load_symbol(lib, "XFreePixmap", x11->free_pixmap) && load_symbol(lib, "XFreeCursor", x11->free_cursor);
   if (!loaded) {
     log::warn("libX11 is missing expected functions: hotkeys and menu unavailable");
     return nullptr;
@@ -184,6 +194,24 @@ const char* grab_status_name(int status) {
 
 }  // namespace
 
+unsigned long X11Input::blank_cursor() {
+  if (x11_->blank_cursor == 0 && window_ != 0) {
+    static constexpr char kEmpty[2] = {0, 0};
+    // XColor is {unsigned long pixel; unsigned short r, g, b; char flags, pad}.
+    struct Color {
+      unsigned long pixel;
+      unsigned short red, green, blue;
+      char flags, pad;
+    } black{};
+    const unsigned long bitmap = x11_->create_bitmap(x11_->display, window_, kEmpty, 1, 1);
+    if (bitmap != 0) {
+      x11_->blank_cursor = x11_->create_pixmap_cursor(x11_->display, bitmap, bitmap, &black, &black, 0, 0);
+      x11_->free_pixmap(x11_->display, bitmap);
+    }
+  }
+  return x11_->blank_cursor;  // 0 (None) keeps the window's own cursor
+}
+
 bool X11Input::grab(bool on) {
   if (!on) {
     if (pointer_grabbed_) x11_->ungrab_pointer(x11_->display, kCurrentTime);
@@ -210,8 +238,11 @@ bool X11Input::grab(bool on) {
     keyboard_grabbed_ = keyboard == kGrabSuccess;
   }
   if (!pointer_grabbed_) {
+    // While we hold the grab the X server shows the grab's cursor. A blank one
+    // hides the game's cursor, which gamescope would otherwise keep drawing
+    // under ours.
     pointer = x11_->grab_pointer(x11_->display, window_, 0, kPointerEvents, kGrabModeAsync, kGrabModeAsync, 0,
-                                 0, kCurrentTime);
+                                 blank_cursor(), kCurrentTime);
     pointer_grabbed_ = pointer == kGrabSuccess;
   }
   x11_->flush(x11_->display);
