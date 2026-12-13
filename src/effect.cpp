@@ -659,7 +659,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     return std::nullopt;
   }
   sync_fx();
-  Overlay* overlay = state.menu_open ? overlay_for(queue) : nullptr;
+  Overlay* overlay = state.menu_open || !state.toast.empty() ? overlay_for(queue) : nullptr;
   const bool menu = overlay != nullptr && overlay->build(state);
   if (!state.effects && !menu) {
     return std::nullopt;

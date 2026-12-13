@@ -231,11 +231,23 @@ Overlay::~Overlay() {
 }
 
 bool Overlay::build(const FrameState& frame) {
-  if (!frame.menu_open) return false;
+  if (!frame.menu_open && frame.toast.empty()) return false;
   std::lock_guard lock(imgui_mutex());
   ImGui::SetCurrentContext(context_);
   ImGuiIO& io = ImGui::GetIO();
   io.DeltaTime = frame.delta_seconds;
+  if (!frame.menu_open) {
+    // Menu closed: only the note. No input reaches it, and last_build_ stays as
+    // it was so reopening the menu still counts as a reopen.
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    ImGui_ImplVulkan_NewFrame();
+    ImGui::NewFrame();
+    ui::draw_toast(theme_, model_, frame.toast, frame.toast_hint, frame.toast_alpha);
+    ImGui::Render();
+    return true;
+  }
   const auto now = std::chrono::steady_clock::now();
   if (now - last_build_ > std::chrono::milliseconds(250)) {
     // Reopened: the menu, not a half-finished box edit.

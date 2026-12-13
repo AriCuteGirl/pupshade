@@ -23,6 +23,10 @@ struct FrameState {
   float delta_seconds = 1.0f / 60.0f;
   /// A new hotkey is being captured: keys belong to that, not to menu navigation.
   bool capturing = false;
+  /// A short on-screen note while the menu is closed ("Effects off"), empty if none.
+  std::string toast;
+  std::string toast_hint;  // muted text after it, like the key that undoes it
+  float toast_alpha = 0.0f;
 };
 
 /// Process-wide state, created on the first vkCreateInstance.
@@ -138,6 +142,8 @@ class Runtime {
   PressDetector effects_press_;
   PressDetector escape_press_;
   std::chrono::steady_clock::time_point last_frame_{};
+  std::string toast_;
+  std::chrono::steady_clock::time_point toast_since_{};
   std::atomic<float> fps_{0.0f};
   std::string engine_;
   settings::FxSettings fx_;

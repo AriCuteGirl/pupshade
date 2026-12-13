@@ -6,7 +6,7 @@ Works with native Vulkan games and with DirectX 9 to 12 games running under Prot
 
 > **Status: M5, depth and HUD boxes.** Runs ReShade `.fx` shaders, with the game's depth buffer,
 > plus the built-in *Clarity* (sharpening and vibrance; add it from **Add shaders**). Press **Home**
-> for the menu, **Delete** to toggle effects.
+> for the menu, **Delete** to toggle effects (a small note at the top says which way).
 > See [Roadmap](#roadmap).
 
 ![PupShade menu over a game](docs/screenshots/menu.png)

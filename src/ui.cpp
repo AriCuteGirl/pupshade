@@ -2620,6 +2620,43 @@ void draw_cursor(const Theme& theme, const MenuModel& model) {
 
 }  // namespace
 
+void draw_toast(const Theme& theme, const MenuModel& model, const std::string& text, const std::string& hint,
+                float alpha) {
+  alpha = std::clamp(alpha, 0.0f, 1.0f);
+  if (alpha <= 0.0f || text.empty()) return;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  const float body = theme.px(theme.font_body);
+  const float small = theme.px(theme.font_small);
+  const ImVec2 text_size = model.semibold->CalcTextSizeA(body, FLT_MAX, 0.0f, text.c_str());
+  const ImVec2 hint_size =
+      hint.empty() ? ImVec2{0, 0} : model.regular->CalcTextSizeA(small, FLT_MAX, 0.0f, hint.c_str());
+  const float dot = theme.px(8.0f);
+  const float pad_x = theme.px(16.0f);
+  const float gap = theme.px(10.0f);
+  const float height = theme.px(40.0f);
+  const float width = pad_x * 2 + dot + gap + text_size.x + (hint.empty() ? 0.0f : gap + hint_size.x);
+  // Slides down a little as it fades in.
+  const float y = theme.px(28.0f) - (1.0f - alpha) * theme.px(8.0f);
+  const ImVec2 min{std::floor((display.x - width) * 0.5f), std::floor(y)};
+  const ImVec2 max{min.x + width, min.y + height};
+  const auto faded = [&](ImVec4 c) { return theme.u32(with_alpha(c, c.w * alpha)); };
+  draw->AddRectFilled({min.x, min.y + theme.px(3.0f)}, {max.x, max.y + theme.px(5.0f)}, faded(theme.shadow),
+                      height * 0.5f);
+  draw->AddRectFilled(min, max, faded(theme.popup), height * 0.5f);
+  draw->AddRect(min, max, faded(theme.border), height * 0.5f, theme.px(1.0f));
+  const bool on = text.ends_with("on");
+  const float mid = min.y + height * 0.5f;
+  float x = min.x + pad_x;
+  draw->AddCircleFilled({x + dot * 0.5f, mid}, dot * 0.5f, faded(on ? theme.accent : theme.text_muted));
+  x += dot + gap;
+  draw->AddText(model.semibold, body, {x, mid - text_size.y * 0.5f}, faded(theme.text), text.c_str());
+  if (!hint.empty()) {
+    x += text_size.x + gap;
+    draw->AddText(model.regular, small, {x, mid - hint_size.y * 0.5f}, faded(theme.text_muted), hint.c_str());
+  }
+}
+
 void draw_menu(const Theme& theme, MenuModel& model) {
   const float width = theme.px(theme.window_width);
   const float max_height = ImGui::GetIO().DisplaySize.y - theme.px(64.0f);

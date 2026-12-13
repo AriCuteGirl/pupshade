@@ -200,6 +200,9 @@ struct MenuModel {
 
 /// Draws the menu window for this frame.
 void draw_menu(const Theme& theme, MenuModel& model);
+/// Draws a small pill at the top of the screen, faded by `alpha` (0 to 1).
+void draw_toast(const Theme& theme, const MenuModel& model, const std::string& text, const std::string& hint,
+                float alpha);
 
 /// A paw print: one pad and four toes, centred on `center`, `size` wide.
 void draw_paw(ImDrawList* draw_list, ImVec2 center, float size, ImU32 colour);

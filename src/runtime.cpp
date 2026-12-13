@@ -137,6 +137,11 @@ FrameState Runtime::begin_frame() {
       if (effects_pressed) {
         effects_enabled = !effects_enabled.load();
         log::info("effects {}", effects_enabled.load() ? "on" : "off");
+        // The menu shows the state itself; in game, a short note says what the key did.
+        if (!menu_open.load()) {
+          toast_ = effects_enabled.load() ? "Effects on" : "Effects off";
+          toast_since_ = now;
+        }
       }
     }
     // Keep game input out of the menu while it is open.
@@ -152,6 +157,20 @@ FrameState Runtime::begin_frame() {
   sync_settings(now);
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();
+  if (!toast_.empty() && !frame.menu_open) {
+    // Quick fade in, hold, slow fade out.
+    constexpr float kIn = 0.12f, kHold = 1.2f, kOut = 0.4f;
+    const float t = std::chrono::duration<float>(now - toast_since_).count();
+    if (t >= kIn + kHold + kOut) {
+      toast_.clear();
+    } else {
+      frame.toast = toast_;
+      frame.toast_hint = keybind::label(effects_binding_);
+      frame.toast_alpha = t < kIn ? t / kIn : t < kIn + kHold ? 1.0f : 1.0f - (t - kIn - kHold) / kOut;
+    }
+  } else if (frame.menu_open) {
+    toast_.clear();
+  }
   return frame;
 }
 
