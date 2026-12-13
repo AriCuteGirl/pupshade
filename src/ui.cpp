@@ -604,9 +604,13 @@ void uniform_editor(const Theme& theme, MenuModel& model, const std::string& fil
     const std::string preview = selected >= 0 && selected < static_cast<int>(u.items.size())
                                     ? u.items[selected]
                                     : std::to_string(selected);
-    if (ImGui::BeginCombo("##v", preview.c_str())) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {theme.px(6.0f), theme.px(6.0f)});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {theme.px(4.0f), theme.px(2.0f)});
+    const bool open = ImGui::BeginCombo("##v", preview.c_str(), ImGuiComboFlags_HeightLarge);
+    ImGui::PopStyleVar(2);
+    if (open) {
       for (int i = 0; i < static_cast<int>(u.items.size()); ++i) {
-        if (ImGui::Selectable(u.items[i].c_str(), i == selected)) {
+        if (ImGui::Selectable(u.items[i].c_str(), i == selected, 0, {0, theme.px(24.0f)})) {
           values[0] = static_cast<float>(i);
           changed = true;
         }
@@ -1134,7 +1138,7 @@ void apply_style(const Theme& theme) {
   c[ImGuiCol_Text] = theme.text;
   c[ImGuiCol_TextDisabled] = theme.text_muted;
   c[ImGuiCol_WindowBg] = theme.glass;
-  c[ImGuiCol_PopupBg] = with_alpha(theme.glass, 1.15f);
+  c[ImGuiCol_PopupBg] = theme.popup;
   c[ImGuiCol_Border] = theme.border;
   c[ImGuiCol_FrameBg] = theme.control;
   c[ImGuiCol_FrameBgHovered] = theme.control_hover;

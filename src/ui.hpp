@@ -22,6 +22,7 @@ struct Theme {
 
   // Colour (straight alpha).
   ImVec4 glass{0.110f, 0.086f, 0.133f, 0.80f};      // window body
+  ImVec4 popup{0.135f, 0.106f, 0.160f, 0.985f};     // dropdowns: near opaque, text behind must not show
   ImVec4 glass_highlight{1.0f, 1.0f, 1.0f, 0.07f};  // top sheen
   ImVec4 card{1.0f, 1.0f, 1.0f, 0.045f};
   ImVec4 border{1.0f, 1.0f, 1.0f, 0.13f};
