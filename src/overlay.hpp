@@ -78,6 +78,7 @@ class Overlay {
   void apply_maker(Runtime& runtime);
   void start_making(Runtime& runtime, maker::Recipe recipe);
   void sync_maker_values();
+  void delete_made(Runtime& runtime, const std::string& name);
   void save_made();
   void list_made();
   /// When the made shader's file should next be written (values settle first).

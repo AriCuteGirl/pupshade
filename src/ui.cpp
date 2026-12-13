@@ -1553,15 +1553,37 @@ void create_tab(const Theme& theme, MenuModel& model) {
       ImGui::PushID(name.c_str());
       const float y = ImGui::GetCursorPosY();
       const float h = theme.px(theme.row_height);
+      const bool confirming = model.maker_confirm_delete == name;
       ImGui::SetCursorPosY(y + (h - theme.px(theme.font_body)) * 0.5f - theme.px(1.0f));
-      text_colored(theme, theme.text, model.regular, theme.font_body, name);
+      text_colored(theme, theme.text, model.regular, theme.font_body,
+                   confirming ? "Delete " + name + "?" : name);
+      // Links sit at the right edge, laid out right to left.
+      const char* first = confirming ? "Keep" : "Edit";
       ImGui::PushFont(model.semibold, theme.px(theme.font_small));
-      const float edit_w = ImGui::CalcTextSize("Edit").x + ImGui::GetStyle().FramePadding.x * 2;
+      const float pad = ImGui::GetStyle().FramePadding.x * 2;
+      const float first_w = ImGui::CalcTextSize(first).x + pad;
+      const float second_w = ImGui::CalcTextSize("Delete").x + pad;
       ImGui::PopFont();
-      ImGui::SameLine(left + width - edit_w);
-      ImGui::SetCursorPosY(y +
-                           (h - theme.px(theme.font_small) - ImGui::GetStyle().FramePadding.y * 2) * 0.5f);
-      if (link_button(theme, model, "Edit")) model.maker_open = name;
+      const float link_y = y + (h - theme.px(theme.font_small) - ImGui::GetStyle().FramePadding.y * 2) * 0.5f;
+      ImGui::SameLine(left + width - first_w - second_w - theme.px(theme.space_xs));
+      ImGui::SetCursorPosY(link_y);
+      if (confirming) {
+        if (link_button(theme, model, "Delete")) {
+          model.maker_delete = name;
+          model.maker_confirm_delete.clear();
+        }
+      } else if (link_button(theme, model, "Delete", true)) {
+        model.maker_confirm_delete = name;
+      }
+      ImGui::SameLine(left + width - first_w);
+      ImGui::SetCursorPosY(link_y);
+      if (link_button(theme, model, first)) {
+        if (confirming) {
+          model.maker_confirm_delete.clear();
+        } else {
+          model.maker_open = name;
+        }
+      }
       ImGui::SetCursorPosY(y + h);
       ImGui::Dummy({0, 0});
       ImGui::PopID();

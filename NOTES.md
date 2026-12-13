@@ -70,7 +70,8 @@
   Verified on Xvfb: create, add Tint/Pixelate (multi-pass), slider saves, reopen via Edit.
 
 ## Next
-- Shader maker: node view on top of blocks; delete a made shader from the menu.
+- Shader maker: node view on top of blocks. (Delete from the menu done: maker::remove only
+  deletes clean names whose file parses as a maker recipe.)
 - M5 test in Dying Light: Depth View near-dark/far-bright, Settings > Depth status, HUD boxes
   over the HUD. Untested on real DXVK: depth choice heuristics, D24S8 copies, NVIDIA.
 - Possible: skip the depth conversion pass when no enabled effect uses depth (done: only

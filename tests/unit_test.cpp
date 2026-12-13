@@ -554,6 +554,34 @@ void test_shader_maker() {
   expect(maker::clean_name("///").empty(), "unusable names are empty");
 }
 
+void test_shader_maker_files() {
+  namespace fs = std::filesystem;
+  namespace mk = pupshade::maker;
+  const fs::path dir = fs::temp_directory_path() / ("pupshade-maker-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  const char* old_data = std::getenv("XDG_DATA_HOME");
+  const std::string saved_data = old_data ? old_data : "";
+  setenv("XDG_DATA_HOME", dir.c_str(), 1);
+
+  mk::Recipe recipe{"Rainy night", {}};
+  if (auto block = mk::make_block(recipe, "tint")) recipe.blocks.push_back(*block);
+  expect(mk::save(recipe).empty(), "a made shader saves");
+  expect(mk::list().size() == 1 && mk::list()[0].name == "Rainy night", "it is listed");
+  {
+    std::ofstream out(mk::folder() / "Mine.fx");
+    out << "float4 PS() : SV_Target { return 0; }\n";
+  }
+  expect(!mk::remove("Mine").empty() && fs::exists(mk::folder() / "Mine.fx"),
+         "a hand-written shader is never deleted");
+  expect(!mk::remove("../Rainy night").empty(), "names with paths are refused");
+  expect(mk::remove("Rainy night").empty() && mk::list().empty(), "a made shader deletes");
+  expect(!mk::remove("Rainy night").empty(), "deleting twice reports it");
+
+  setenv("XDG_DATA_HOME", saved_data.c_str(), 1);
+  if (!old_data) unsetenv("XDG_DATA_HOME");
+  fs::remove_all(dir);
+}
+
 int main() {
   test_log_levels();
   test_base_name();
@@ -571,6 +599,7 @@ int main() {
   test_cursor_theme();
   test_anticheat();
   test_shader_maker();
+  test_shader_maker_files();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }

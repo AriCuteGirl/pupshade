@@ -491,6 +491,26 @@ std::string save(const Recipe& recipe) {
   return settings::write_atomic(dir / (name + ".fx"), generate(recipe));
 }
 
+std::string remove(std::string_view name) {
+  // Only a clean name can be a file in folder(): no '/' or '..' can sneak through.
+  if (name.empty() || clean_name(name) != name) return "That isn't a shader name the maker uses.";
+  const std::filesystem::path dir = folder();
+  if (dir.empty()) return "Neither XDG_DATA_HOME nor HOME is set, so there is no shader folder.";
+  const std::filesystem::path path = dir / (std::string(name) + ".fx");
+  std::string text;
+  bool missing = false;
+  if (std::string error = settings::read_small_file(path, text, missing); !error.empty()) {
+    return missing ? "It's already gone." : error;
+  }
+  // A hand-written .fx dropped into My Shaders is never deleted from the menu.
+  if (!parse(text)) return "It wasn't made here, so it's left alone.";
+  std::error_code ec;
+  if (!std::filesystem::remove(path, ec) || ec) {
+    return std::format("Couldn't delete {}: {}", path.string(), ec ? ec.message() : "not found");
+  }
+  return {};
+}
+
 std::vector<Recipe> list() {
   std::vector<Recipe> recipes;
   std::error_code ec;

@@ -411,10 +411,12 @@ void Overlay::fill_fx(Runtime& runtime) {
   model.maker_create.reset();
   model.maker_open.reset();
   model.maker_close = false;
+  model.maker_delete.reset();
 }
 
 void Overlay::list_made() {
   model_.made.clear();
+  model_.maker_confirm_delete.clear();
   for (const maker::Recipe& recipe : maker::list()) model_.made.push_back(recipe.name);
 }
 
@@ -455,6 +457,25 @@ void Overlay::save_made() {
   }
 }
 
+void Overlay::delete_made(Runtime& runtime, const std::string& name) {
+  ui::MenuModel& model = model_;
+  if (std::string error = maker::remove(name); !error.empty()) {
+    model.maker_notice = "Couldn't delete it: " + error;
+    log::error("maker: deleting {}: {}", name, error);
+    list_made();
+    return;
+  }
+  // Take it out of this game's chain too, so it isn't reported as missing.
+  const std::string file = maker::catalog_name(name);
+  std::erase_if(model.chain, [&](const settings::FxEntry& e) { return e.file == file; });
+  model.values.erase(file);
+  model.fx_changed = true;
+  model.maker_notice.clear();
+  runtime.rescan_shaders();
+  list_made();
+  log::info("maker: deleted {}", file);
+}
+
 void Overlay::apply_maker(Runtime& runtime) {
   ui::MenuModel& model = model_;
   if (model.maker_create) {
@@ -475,6 +496,7 @@ void Overlay::apply_maker(Runtime& runtime) {
       if (existing.name == *model.maker_open) start_making(runtime, std::move(existing));
     }
   }
+  if (model.maker_delete) delete_made(runtime, *model.maker_delete);
   if (model.recipe.name.empty()) return;
   const auto now = std::chrono::steady_clock::now();
   if (model.maker_structure_changed) {

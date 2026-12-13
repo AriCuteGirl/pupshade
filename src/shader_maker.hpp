@@ -87,6 +87,9 @@ std::filesystem::path folder();
 std::string catalog_name(std::string_view clean);
 /// Writes `recipe` as folder()/<clean name>.fx. Returns an error message, or empty.
 std::string save(const Recipe& recipe);
+/// Deletes folder()/<name>.fx, but only if it is a shader the maker wrote.
+/// Returns an error message, or empty.
+std::string remove(std::string_view name);
 /// Recipes of the shaders in folder(), sorted by name.
 std::vector<Recipe> list();
 

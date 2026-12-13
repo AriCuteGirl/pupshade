@@ -143,7 +143,7 @@ what each shader costs on the GPU, and PupShade's total.
 The **Create** tab builds a shader from blocks, no code needed. Name it, click *Create*,
 then add blocks like Tint, Vignette, Glow or Pixelate. They run top to bottom; drag the
 grip to reorder, the switch to bypass one, the X to remove. Changes show in game as you
-make them. Each shader is a normal ReShade `.fx` file in
+make them. *Delete* in Your shaders removes one (it asks first). Each shader is a normal ReShade `.fx` file in
 `~/.local/share/pupshade/shaders/My Shaders/`, so you can share it or keep editing it later.
 
 ### Compare

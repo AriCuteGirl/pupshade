@@ -143,6 +143,8 @@ struct MenuModel {
   std::optional<std::string> maker_create;  // requests for the owner
   std::optional<std::string> maker_open;
   bool maker_close = false;
+  std::string maker_confirm_delete;  // the list row asking "Delete?"
+  std::optional<std::string> maker_delete;
   std::string maker_notice;
 
   // Menu state that lives across frames.
