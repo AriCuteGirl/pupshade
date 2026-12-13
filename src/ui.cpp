@@ -1956,6 +1956,11 @@ void node_editor(const Theme& theme, MenuModel& model) {
           canvas.node = static_cast<uint32_t>(node->inputs[hot.port]);
           node->inputs[hot.port] = maker::kUnlinked;
           model.maker_structure_changed = true;
+        } else if (node != nullptr) {
+          // An empty input: draw the wire backwards, to whatever should feed it.
+          canvas.drag = Drag::WireBack;
+          canvas.node = hot.node;
+          canvas.port = hot.port;
         }
         break;
       case NodeHit::Part::Close:
@@ -1989,11 +1994,29 @@ void node_editor(const Theme& theme, MenuModel& model) {
     }
     if (released && canvas.moved) model.maker_values_changed = true;  // saved with the next write
   } else if (canvas.drag == Drag::Wire && released) {
+    // Dropped on an input, or anywhere on a node: its first free input that fits, else any that fits.
     const NodeHit target = node_hit(theme, model, mouse);
-    maker::Block* node = find_node(model.recipe, target.node);
-    if (target.part == NodeHit::Part::Input && node != nullptr &&
-        maker::can_link(model.recipe, canvas.node, target.node, target.port)) {
-      node->inputs[target.port] = static_cast<int32_t>(canvas.node);
+    maker::Block* node = target.part == NodeHit::Part::None ? nullptr : find_node(model.recipe, target.node);
+    std::optional<size_t> port;
+    if (node != nullptr && target.part == NodeHit::Part::Input) {
+      if (maker::can_link(model.recipe, canvas.node, node->id, target.port)) port = target.port;
+    } else if (node != nullptr) {
+      for (size_t p = 0; p < node->inputs.size(); ++p) {
+        if (!maker::can_link(model.recipe, canvas.node, node->id, p)) continue;
+        if (!port || (node->inputs[p] == maker::kUnlinked && node->inputs[*port] != maker::kUnlinked))
+          port = p;
+      }
+    }
+    if (port) {
+      node->inputs[*port] = static_cast<int32_t>(canvas.node);
+      model.maker_structure_changed = true;
+    }
+  } else if (canvas.drag == Drag::WireBack && released) {
+    const NodeHit source = node_hit(theme, model, mouse);
+    maker::Block* node = find_node(model.recipe, canvas.node);
+    if (source.part != NodeHit::Part::None && node != nullptr && canvas.port < node->inputs.size() &&
+        maker::can_link(model.recipe, source.node, canvas.node, canvas.port)) {
+      node->inputs[canvas.port] = static_cast<int32_t>(source.node);
       model.maker_structure_changed = true;
     }
   }
@@ -2022,6 +2045,15 @@ void node_editor(const Theme& theme, MenuModel& model) {
     draw_node(theme, model, draw, node, hot, wiring, wire_from);
   }
   if (selected != nullptr) draw_node(theme, model, draw, *selected, hot, wiring, wire_from);
+  if (canvas.drag == Drag::WireBack) {
+    if (const maker::Block* to = find_node(model.recipe, canvas.node)) {
+      const std::vector<maker::PortKind> kinds = maker::input_kinds(*to);
+      if (canvas.port < kinds.size()) {
+        draw_wire(draw, mouse, input_port(theme, node_box(theme, model, *to), canvas.port),
+                  theme.u32(port_colour(theme, kinds[canvas.port])), theme.px(2.5f));
+      }
+    }
+  }
   if (wiring) {
     if (const maker::Block* from = find_node(model.recipe, canvas.node)) {
       const ImVec4 colour = port_colour(theme, maker::output_kind(*from).value_or(maker::PortKind::Picture));
