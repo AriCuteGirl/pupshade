@@ -22,6 +22,7 @@ Better-than-ReShade goals: Linux-first, Proton-aware, polished UI, creator-frien
 - Install for user: `./scripts/install-user.sh`
 - Tests need a Vulkan loader + lavapipe (`mesa-vulkan-drivers`); validation used if installed.
 - Build needs `glslangValidator` (shaders are compiled to SPIR-V headers at build time).
+- Windows input helper: `meson setup build/helper-x86_64 helper --cross-file cross/mingw-x86_64.ini` (needs MinGW).
 - third_party/imgui is vendored unmodified (v1.93.1); don't edit it, wrap it in src/.
 
 ## Plan

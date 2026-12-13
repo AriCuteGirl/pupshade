@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 
+#include "helper_channel.hpp"
 #include "input_filter.hpp"
 #include "log.hpp"
 
@@ -22,6 +23,7 @@ Runtime::Runtime() : identity_(process::current()) {
   vibrance = config_.vibrance;
   effects_enabled = config_.start_enabled;
   input_ = X11Input::open(config_.menu_key, config_.toggle_key);
+  if (active_) helper_channel::open();
   menu_open = config_.start_menu_open;
 }
 
@@ -64,6 +66,9 @@ FrameState Runtime::begin_frame() {
     if (open) input_filter::install();
     input_filter::set_blocking(open);
     input_->grab(open);
+    // DirectInput and raw input reach Proton games outside X; the Windows-side
+    // helper (helper/) hides them.
+    helper_channel::set_block_input(open);
   }
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();

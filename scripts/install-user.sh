@@ -44,6 +44,19 @@ else
   echo "         Skipping the 32-bit layer; 32-bit games will not load PupShade." >&2
 fi
 
+# The Windows-side input helper (helper/), for Proton games. Optional: it needs MinGW.
+helper_built=0
+if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+  build_arch "$build/helper-x86_64" --cross-file "$root/cross/mingw-x86_64.ini" "$root/helper"
+  helper_built=1
+  if command -v i686-w64-mingw32-g++ >/dev/null 2>&1; then
+    build_arch "$build/helper-i686" --cross-file "$root/cross/mingw-i686.ini" "$root/helper"
+  fi
+else
+  echo "note: MinGW not found (Arch: mingw-w64-gcc, Debian/Ubuntu: mingw-w64); skipping the input helper." >&2
+  echo "      Without it, some Proton games still see the mouse while the menu is open." >&2
+fi
+
 cat <<MSG
 
 PupShade installed to $prefix.
@@ -55,3 +68,12 @@ Log to a file while testing:
 
     PUPSHADE=1 PUPSHADE_LOG_FILE=/tmp/pupshade.log %command%
 MSG
+if [[ $helper_built == 1 ]]; then
+  cat <<MSG
+
+Menu input in Proton games: install the input helper into the game's folder,
+then add WINEDLLOVERRIDES=dinput8=n,b to its launch options:
+
+    $root/scripts/install-helper.sh "<folder with the game's .exe>"
+MSG
+fi

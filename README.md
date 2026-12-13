@@ -65,7 +65,20 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or Home closes it.
 While it is open the menu takes the keyboard and mouse, so the game does not see
 them. Under Proton this works by filtering Wine's X11 input inside the game process
-(off automatically when an EasyAntiCheat or BattlEye module is loaded). Slider changes apply live; saving them per game arrives in M3.
+(off automatically when an EasyAntiCheat or BattlEye module is loaded).
+
+Many Proton games (DirectInput, raw input) get the mouse outside X, so they also
+need the small **input helper**, a Windows DLL installed into the game's folder:
+
+```sh
+scripts/install-helper.sh "/path/to/steamapps/common/Dying Light"
+```
+
+then add `WINEDLLOVERRIDES=dinput8=n,b` to the front of the launch options. It
+forwards everything to Wine's own dinput8 and only hides input while the menu
+is open. Remove it with `--uninstall`. Building it needs MinGW (Arch:
+`mingw-w64-gcc`, Debian/Ubuntu: `mingw-w64`); `install-user.sh` builds it when
+MinGW is installed. Don't use it in games with anti-cheat. Slider changes apply live; saving them per game arrives in M3.
 
 Keys and the pointer are read from the game's X server (XWayland or gamescope).
 With a pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there are no hotkeys or menu
@@ -112,6 +125,8 @@ src/shaders/        GLSL sources, compiled to SPIR-V at build time
 src/runtime.*       Process-wide state: config, hotkeys, live settings, frame timing
 src/input.*         Keyboard and pointer via libX11, loaded at runtime
 src/input_filter.*  Hides input from Wine while the menu is open (winex11 import hooks)
+src/helper_channel.* Shared "menu open" flag for the Windows input helper
+helper/             Windows input helper DLL (MinGW, separate Meson project)
 src/config.*        Settings from the environment
 src/process.*       Process identity (game exe under Proton)
 src/dispatch.*      Per-instance and per-device state, keyed by dispatch handle

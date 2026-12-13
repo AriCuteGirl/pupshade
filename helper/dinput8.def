@@ -1,0 +1,7 @@
+LIBRARY dinput8.dll
+EXPORTS
+  DirectInput8Create = pupshade_DirectInput8Create
+  DllCanUnloadNow = pupshade_DllCanUnloadNow PRIVATE
+  DllGetClassObject = pupshade_DllGetClassObject PRIVATE
+  DllRegisterServer = pupshade_DllRegisterServer PRIVATE
+  DllUnregisterServer = pupshade_DllUnregisterServer PRIVATE

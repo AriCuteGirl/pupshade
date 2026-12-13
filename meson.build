@@ -51,6 +51,7 @@ layer_sources = core_sources + files(
   'src/effect.cpp',
   'src/fonts.cpp',
   'src/input.cpp',
+  'src/helper_channel.cpp',
   'src/input_filter.cpp',
   'src/layer.cpp',
   'src/overlay.cpp',
