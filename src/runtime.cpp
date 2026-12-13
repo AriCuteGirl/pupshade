@@ -68,6 +68,10 @@ Runtime::Runtime() : identity_(process::current()) {
   fx_ = start.fx;
   depth_ = start.depth;
   hud_ = start.hud;
+  const settings::MenuPrefs prefs = settings::load_menu_prefs();
+  status_show = prefs.status;
+  status_place = prefs.status_place;
+  show_fps = prefs.show_fps;
   rescan_shaders();
   input_ = X11Input::open(menu_binding_, effects_binding_);
   if (input_ != nullptr) {
@@ -138,7 +142,7 @@ FrameState Runtime::begin_frame() {
         effects_enabled = !effects_enabled.load();
         log::info("effects {}", effects_enabled.load() ? "on" : "off");
         // The menu shows the state itself; in game, a short note says what the key did.
-        if (!menu_open.load()) {
+        if (!menu_open.load() && status_show.load() != settings::StatusShow::Never) {
           toast_ = effects_enabled.load() ? "Effects on" : "Effects off";
           toast_since_ = now;
         }
@@ -157,8 +161,10 @@ FrameState Runtime::begin_frame() {
   sync_settings(now);
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();
+  const settings::StatusShow show = status_show.load();
+  frame.toast_place = status_place.load();
   if (!toast_.empty() && !frame.menu_open) {
-    // Quick fade in, hold, slow fade out.
+    // Quick fade in, hold, slow fade out. With "always" the pill stays; the key hint fades.
     constexpr float kIn = 0.12f, kHold = 1.2f, kOut = 0.4f;
     const float t = std::chrono::duration<float>(now - toast_since_).count();
     if (t >= kIn + kHold + kOut) {
@@ -167,9 +173,22 @@ FrameState Runtime::begin_frame() {
       frame.toast = toast_;
       frame.toast_hint = keybind::label(effects_binding_);
       frame.toast_alpha = t < kIn ? t / kIn : t < kIn + kHold ? 1.0f : 1.0f - (t - kIn - kHold) / kOut;
+      if (show == settings::StatusShow::Always) frame.toast_alpha = 1.0f;
     }
   } else if (frame.menu_open) {
     toast_.clear();
+  }
+  if (show == settings::StatusShow::Always && !frame.menu_open && frame.toast.empty()) {
+    frame.toast = frame.effects ? "Effects on" : "Effects off";
+    frame.toast_alpha = 1.0f;
+  }
+  if (show_fps.load() && !frame.menu_open) {
+    if (now - fps_shown_at_ >= std::chrono::milliseconds(250)) {
+      fps_shown_at_ = now;
+      fps_shown_ = static_cast<int>(std::lround(fps_.load()));
+    }
+    frame.fps = std::max(fps_shown_, 1);
+    frame.toast_alpha = 1.0f;  // the pill stays; only the effects note comes and goes
   }
   return frame;
 }

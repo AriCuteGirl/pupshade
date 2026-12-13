@@ -164,6 +164,13 @@ range, edges, the centre of the screen or one colour, and you can invert or comb
 them. For example, pixelate only the middle of the screen, or glow only on the
 brightest parts. A shader that is still one straight line goes back to the block list.
 
+### On-screen status and FPS
+
+**Settings > On-screen status** shows a small pill in game that says whether effects are
+on: only when you press the effects key (the default), always, or never. It can also show
+your FPS, and it sits in any corner or at the top or bottom centre. Shared by every game
+(`~/.config/pupshade/menu.toml`).
+
 ### Compare
 
 Flip **Compare** at the bottom of the menu's sidebar to split the screen: the game's own

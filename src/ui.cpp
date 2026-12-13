@@ -2293,6 +2293,40 @@ bool switch_row(const Theme& theme, const MenuModel& model, const Card& card, fl
   return toggled;
 }
 
+/// The "Effects on/off" pill shown in game: when, and where.
+void status_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##status_card");
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "On-screen status");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "A small pill in game that says whether effects are on. Shared by every game.");
+  ImGui::Dummy({0, theme.px(theme.space_s)});
+  static const std::vector<std::string> kShow{"When I press the effects key", "Always", "Never"};
+  static const std::vector<std::string> kPlace{"Top left",    "Top center",    "Top right",
+                                               "Bottom left", "Bottom center", "Bottom right"};
+  const float half = (card.inner_width() - theme.px(theme.space_s)) * 0.5f;
+  const float left = ImGui::GetCursorPosX();
+  const float y = ImGui::GetCursorPosY();
+  text_colored(theme, theme.text, model.regular, theme.font_small, "Show");
+  ImGui::SetNextItemWidth(half);
+  ImGui::PushID("show");
+  float show = static_cast<float>(model.status_show);
+  if (combo_field(theme, kShow, show)) model.status_show = static_cast<settings::StatusShow>(show);
+  ImGui::PopID();
+  ImGui::SetCursorPos({left + half + theme.px(theme.space_s), y});
+  ImGui::BeginGroup();
+  ImGui::BeginDisabled(model.status_show == settings::StatusShow::Never && !model.show_fps);
+  text_colored(theme, theme.text, model.regular, theme.font_small, "Position");
+  ImGui::SetNextItemWidth(half);
+  ImGui::PushID("place");
+  float place = static_cast<float>(model.status_place);
+  if (combo_field(theme, kPlace, place)) model.status_place = static_cast<settings::StatusPlace>(place);
+  ImGui::PopID();
+  ImGui::EndDisabled();
+  ImGui::EndGroup();
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  switch_row(theme, model, card, left, "Show FPS", "##status_fps", &model.show_fps);
+}
+
 void theme_card(const Theme& theme, MenuModel& model) {
   Card card(theme, "##theme_card");
   text_colored(theme, theme.text, model.semibold, theme.font_body, "Menu colours");
@@ -2369,6 +2403,7 @@ void settings_tab(const Theme& theme, MenuModel& model) {
   tab_header(theme, model, "Settings", "Performance, depth and where PupShade looks for shaders.");
   stats_card(theme, model);
   theme_card(theme, model);
+  status_card(theme, model);
   depth_card(theme, model);
   Card card(theme, "##folders_card");
   const float width = card.inner_width();
@@ -2628,39 +2663,72 @@ void draw_cursor(const Theme& theme, const MenuModel& model) {
 }  // namespace
 
 void draw_toast(const Theme& theme, const MenuModel& model, const std::string& text, const std::string& hint,
-                float alpha) {
+                float alpha, settings::StatusPlace place, int fps) {
   alpha = std::clamp(alpha, 0.0f, 1.0f);
-  if (alpha <= 0.0f || text.empty()) return;
+  if (alpha <= 0.0f || (text.empty() && fps <= 0)) return;
   ImDrawList* draw = ImGui::GetForegroundDrawList();
   const ImVec2 display = ImGui::GetIO().DisplaySize;
   const float body = theme.px(theme.font_body);
   const float small = theme.px(theme.font_small);
-  const ImVec2 text_size = model.semibold->CalcTextSizeA(body, FLT_MAX, 0.0f, text.c_str());
-  const ImVec2 hint_size =
-      hint.empty() ? ImVec2{0, 0} : model.regular->CalcTextSizeA(small, FLT_MAX, 0.0f, hint.c_str());
+  const auto measure = [](ImFont* font, float size, const std::string& s) {
+    return s.empty() ? ImVec2{0, 0} : font->CalcTextSizeA(size, FLT_MAX, 0.0f, s.c_str());
+  };
+  const std::string fps_number = fps > 0 ? std::to_string(fps) : "";
+  const ImVec2 text_size = measure(model.semibold, body, text);
+  const ImVec2 hint_size = measure(model.regular, small, hint);
+  const ImVec2 number_size = measure(model.semibold, body, fps_number);
+  const ImVec2 unit_size = measure(model.regular, small, fps > 0 ? std::string("FPS") : "");
   const float dot = theme.px(8.0f);
   const float pad_x = theme.px(16.0f);
   const float gap = theme.px(10.0f);
+  const float unit_gap = theme.px(4.0f);
+  const float divider = theme.px(14.0f);  // space taken by the line between the two parts
   const float height = theme.px(40.0f);
-  const float width = pad_x * 2 + dot + gap + text_size.x + (hint.empty() ? 0.0f : gap + hint_size.x);
-  // Slides down a little as it fades in.
-  const float y = theme.px(28.0f) - (1.0f - alpha) * theme.px(8.0f);
-  const ImVec2 min{std::floor((display.x - width) * 0.5f), std::floor(y)};
+  float width = pad_x * 2;
+  if (!text.empty()) width += dot + gap + text_size.x + (hint.empty() ? 0.0f : gap + hint_size.x);
+  if (fps > 0) width += (text.empty() ? 0.0f : divider * 2) + number_size.x + unit_gap + unit_size.x;
+  // Slides in a little from the nearest screen edge as it fades in.
+  using P = settings::StatusPlace;
+  const bool bottom = place == P::BottomLeft || place == P::BottomCenter || place == P::BottomRight;
+  const float margin = theme.px(28.0f);
+  const float slide = (1.0f - alpha) * theme.px(8.0f);
+  const float y = bottom ? display.y - margin - height + slide : margin - slide;
+  const float left = place == P::TopLeft || place == P::BottomLeft     ? margin
+                     : place == P::TopRight || place == P::BottomRight ? display.x - margin - width
+                                                                       : (display.x - width) * 0.5f;
+  const ImVec2 min{std::floor(left), std::floor(y)};
   const ImVec2 max{min.x + width, min.y + height};
   const auto faded = [&](ImVec4 c) { return theme.u32(with_alpha(c, c.w * alpha)); };
   draw->AddRectFilled({min.x, min.y + theme.px(3.0f)}, {max.x, max.y + theme.px(5.0f)}, faded(theme.shadow),
                       height * 0.5f);
   draw->AddRectFilled(min, max, faded(theme.popup), height * 0.5f);
   draw->AddRect(min, max, faded(theme.border), height * 0.5f, theme.px(1.0f));
-  const bool on = text.ends_with("on");
   const float mid = min.y + height * 0.5f;
   float x = min.x + pad_x;
-  draw->AddCircleFilled({x + dot * 0.5f, mid}, dot * 0.5f, faded(on ? theme.accent : theme.text_muted));
-  x += dot + gap;
-  draw->AddText(model.semibold, body, {x, mid - text_size.y * 0.5f}, faded(theme.text), text.c_str());
-  if (!hint.empty()) {
-    x += text_size.x + gap;
-    draw->AddText(model.regular, small, {x, mid - hint_size.y * 0.5f}, faded(theme.text_muted), hint.c_str());
+  if (!text.empty()) {
+    const bool on = text.ends_with("on");
+    draw->AddCircleFilled({x + dot * 0.5f, mid}, dot * 0.5f, faded(on ? theme.accent : theme.text_muted));
+    x += dot + gap;
+    draw->AddText(model.semibold, body, {x, mid - text_size.y * 0.5f}, faded(theme.text), text.c_str());
+    x += text_size.x;
+    if (!hint.empty()) {
+      x += gap;
+      draw->AddText(model.regular, small, {x, mid - hint_size.y * 0.5f}, faded(theme.text_muted),
+                    hint.c_str());
+      x += hint_size.x;
+    }
+  }
+  if (fps > 0) {
+    if (!text.empty()) {
+      x += divider;
+      draw->AddLine({x, mid - theme.px(9.0f)}, {x, mid + theme.px(9.0f)}, faded(theme.divider),
+                    theme.px(1.0f));
+      x += divider;
+    }
+    draw->AddText(model.semibold, body, {x, mid - number_size.y * 0.5f}, faded(theme.text),
+                  fps_number.c_str());
+    x += number_size.x + unit_gap;
+    draw->AddText(model.regular, small, {x, mid - unit_size.y * 0.5f}, faded(theme.text_muted), "FPS");
   }
 }
 

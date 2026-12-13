@@ -133,11 +133,24 @@ std::vector<std::string> list_presets();
 std::string load_preset(std::string_view name, FxSettings& out);
 std::string save_preset(std::string_view name, const FxSettings& fx);
 
-/// The menu's colour theme, shared by every game ($XDG_CONFIG_HOME/pupshade/menu.toml).
-/// Unknown or missing names read as "pink".
-std::string load_menu_theme();
+/// When the small "Effects on/off" pill shows while the menu is closed.
+enum class StatusShow : uint8_t { OnToggle, Always, Never };
+/// Where that pill sits.
+enum class StatusPlace : uint8_t { TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight };
+
+/// Menu preferences shared by every game ($XDG_CONFIG_HOME/pupshade/menu.toml).
+struct MenuPrefs {
+  std::string theme = "pink";  // unknown names are handled by the menu
+  StatusShow status = StatusShow::OnToggle;
+  StatusPlace status_place = StatusPlace::TopCenter;
+  bool show_fps = false;
+
+  bool operator==(const MenuPrefs&) const = default;
+};
+/// Missing or broken files read as the defaults.
+MenuPrefs load_menu_prefs();
 /// Returns an error message, or empty.
-std::string save_menu_theme(std::string_view name);
+std::string save_menu_prefs(const MenuPrefs& prefs);
 
 /// Writes `text` to `path` atomically (temporary file, then rename), creating the
 /// directory if needed. Returns an error message, or empty.

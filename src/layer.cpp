@@ -414,7 +414,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
     if (extent.width > 0) data->depth->end_frame(queue, *family, extent);
   }
   const FrameState state = runtime.begin_frame();
-  if ((!state.effects && !state.menu_open && state.toast.empty()) || present_info->swapchainCount != 1) {
+  if ((!state.effects && !state.menu_open && !state.status_visible()) || present_info->swapchainCount != 1) {
     return data->vk.QueuePresentKHR(queue, present_info);
   }
 

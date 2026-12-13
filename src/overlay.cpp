@@ -133,7 +133,8 @@ std::unique_ptr<Overlay> Overlay::create(DeviceData& device, VkQueue queue, uint
   io.DisplaySize = {static_cast<float>(extent.width), static_cast<float>(extent.height)};
 
   overlay->theme_.scale = std::clamp(static_cast<float>(extent.height) / 1080.0f, 0.9f, 2.5f);
-  overlay->model_.theme = settings::load_menu_theme();
+  const settings::MenuPrefs prefs = settings::load_menu_prefs();
+  overlay->model_.theme = prefs.theme;
   ui::set_palette(overlay->theme_, overlay->model_.theme);
   ui::apply_style(overlay->theme_);
   overlay->model_.regular = add_font(fonts::inter_regular());
@@ -231,7 +232,7 @@ Overlay::~Overlay() {
 }
 
 bool Overlay::build(const FrameState& frame) {
-  if (!frame.menu_open && frame.toast.empty()) return false;
+  if (!frame.menu_open && !frame.status_visible()) return false;
   std::lock_guard lock(imgui_mutex());
   ImGui::SetCurrentContext(context_);
   ImGuiIO& io = ImGui::GetIO();
@@ -244,7 +245,8 @@ bool Overlay::build(const FrameState& frame) {
     io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
-    ui::draw_toast(theme_, model_, frame.toast, frame.toast_hint, frame.toast_alpha);
+    ui::draw_toast(theme_, model_, frame.toast, frame.toast_hint, frame.toast_alpha, frame.toast_place,
+                   frame.fps);
     ImGui::Render();
     return true;
   }
@@ -292,6 +294,12 @@ bool Overlay::build(const FrameState& frame) {
   model.compare = runtime.compare.load();
   model.timings = runtime.timings();
   const std::string theme_before = model.theme;
+  model.status_show = runtime.status_show.load();
+  model.status_place = runtime.status_place.load();
+  model.show_fps = runtime.show_fps.load();
+  const bool fps_before = model.show_fps;
+  const settings::StatusShow show_before = model.status_show;
+  const settings::StatusPlace place_before = model.status_place;
   model.compare_split = runtime.compare_split.load();
   model.clarity = runtime.clarity.load();
   model.depth = runtime.depth_settings();
@@ -322,11 +330,19 @@ bool Overlay::build(const FrameState& frame) {
   ImGui::Render();
 
   if (model.theme != theme_before) {
-    // Next frame draws in the new colours; the choice is shared by every game.
+    // Next frame draws in the new colours.
     ui::set_palette(theme_, model.theme);
     ui::apply_style(theme_);
-    if (const std::string error = settings::save_menu_theme(model.theme); !error.empty()) {
-      log::error("menu theme: cannot save: {}", error);
+  }
+  runtime.status_show = model.status_show;
+  runtime.status_place = model.status_place;
+  runtime.show_fps = model.show_fps;
+  if (model.theme != theme_before || model.status_show != show_before || model.status_place != place_before ||
+      model.show_fps != fps_before) {
+    // Shared by every game.
+    const settings::MenuPrefs prefs{model.theme, model.status_show, model.status_place, model.show_fps};
+    if (const std::string error = settings::save_menu_prefs(prefs); !error.empty()) {
+      log::error("menu settings: cannot save: {}", error);
     }
   }
   runtime.compare = model.compare && !model.hud_editing;

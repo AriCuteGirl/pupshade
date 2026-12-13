@@ -27,6 +27,11 @@ struct FrameState {
   std::string toast;
   std::string toast_hint;  // muted text after it, like the key that undoes it
   float toast_alpha = 0.0f;
+  settings::StatusPlace toast_place = settings::StatusPlace::TopCenter;
+  int fps = 0;  // shown in the same pill while the menu is closed; 0: hidden
+
+  /// Whether the in-game status pill draws this frame.
+  bool status_visible() const { return !menu_open && (!toast.empty() || fps > 0); }
 };
 
 /// Process-wide state, created on the first vkCreateInstance.
@@ -64,6 +69,10 @@ class Runtime {
   /// Split-screen compare while the menu is open; not saved.
   std::atomic<bool> compare{false};
   std::atomic<float> compare_split{0.5f};
+  /// The on-screen status pill (menu.toml, shared by every game).
+  std::atomic<settings::StatusShow> status_show{settings::StatusShow::OnToggle};
+  std::atomic<settings::StatusPlace> status_place{settings::StatusPlace::TopCenter};
+  std::atomic<bool> show_fps{false};
   std::atomic<float> sharpen{0.0f};
   std::atomic<float> vibrance{0.0f};
   std::atomic<bool> effects_enabled{true};
@@ -143,6 +152,8 @@ class Runtime {
   PressDetector escape_press_;
   std::chrono::steady_clock::time_point last_frame_{};
   std::string toast_;
+  int fps_shown_ = 0;  // the FPS in the pill, refreshed a few times a second so it is readable
+  std::chrono::steady_clock::time_point fps_shown_at_{};
   std::chrono::steady_clock::time_point toast_since_{};
   std::atomic<float> fps_{0.0f};
   std::string engine_;

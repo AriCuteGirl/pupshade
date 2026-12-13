@@ -509,27 +509,54 @@ bool normalize(HudBox& box) {
   return box.right - box.left > 0.001f && box.bottom - box.top > 0.001f;
 }
 
-std::string load_menu_theme() {
-  const std::filesystem::path dir = config_dir();
-  if (dir.empty()) return "pink";
-  std::string text;
-  bool missing = false;
-  if (!read_small_file(dir / "menu.toml", text, missing).empty() || missing) return "pink";
-  try {
-    const toml::table root = toml::parse(text);
-    if (const std::optional<std::string> name = root["theme"].value<std::string>()) return *name;
-  } catch (const toml::parse_error&) {
-    // A broken file only loses the theme; the menu still opens, in pink.
+namespace {
+
+constexpr std::array<std::string_view, 3> kStatusShowNames{"toggle", "always", "never"};
+constexpr std::array<std::string_view, 6> kStatusPlaceNames{"top-left",    "top-center",    "top-right",
+                                                            "bottom-left", "bottom-center", "bottom-right"};
+
+template <typename Enum, size_t N>
+Enum enum_named(const std::array<std::string_view, N>& names, std::string_view name, Enum fallback) {
+  for (size_t i = 0; i < N; ++i) {
+    if (names[i] == name) return static_cast<Enum>(i);
   }
-  return "pink";
+  return fallback;
 }
 
-std::string save_menu_theme(std::string_view name) {
+}  // namespace
+
+MenuPrefs load_menu_prefs() {
+  MenuPrefs prefs;
+  const std::filesystem::path dir = config_dir();
+  if (dir.empty()) return prefs;
+  std::string text;
+  bool missing = false;
+  if (!read_small_file(dir / "menu.toml", text, missing).empty() || missing) return prefs;
+  try {
+    const toml::table root = toml::parse(text);
+    prefs.theme = root["theme"].value_or(prefs.theme);
+    prefs.status = enum_named(kStatusShowNames, root["status"].value_or(std::string()), prefs.status);
+    prefs.status_place =
+        enum_named(kStatusPlaceNames, root["status_position"].value_or(std::string()), prefs.status_place);
+    prefs.show_fps = root["show_fps"].value_or(prefs.show_fps);
+  } catch (const toml::parse_error&) {
+    // A broken file only loses these preferences; the menu still opens with the defaults.
+  }
+  return prefs;
+}
+
+std::string save_menu_prefs(const MenuPrefs& prefs) {
   const std::filesystem::path dir = config_dir();
   if (dir.empty()) return "neither XDG_CONFIG_HOME nor HOME is set";
-  return write_atomic(dir / "menu.toml",
-                      std::format("# PupShade menu, shared by every game. Saved by the menu.\ntheme = {}\n",
-                                  toml_string(name)));
+  return write_atomic(
+      dir / "menu.toml",
+      std::format("# PupShade menu, shared by every game. Saved by the menu.\n"
+                  "theme = {}\n"
+                  "status = {}           # toggle, always or never\n"
+                  "status_position = {}  # top-left, top-center, top-right, bottom-left, ...\n"
+                  "show_fps = {}\n",
+                  toml_string(prefs.theme), toml_string(kStatusShowNames[static_cast<size_t>(prefs.status)]),
+                  toml_string(kStatusPlaceNames[static_cast<size_t>(prefs.status_place)]), prefs.show_fps));
 }
 
 std::filesystem::path config_dir() {

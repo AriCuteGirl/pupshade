@@ -176,6 +176,9 @@ struct MenuModel {
   settings::HudSettings hud;
   /// Colour theme name (kThemeNames); the owner applies a change.
   std::string theme = "pink";
+  settings::StatusShow status_show = settings::StatusShow::OnToggle;
+  settings::StatusPlace status_place = settings::StatusPlace::TopCenter;
+  bool show_fps = false;
   /// Split-screen compare: the game's own picture left of the line.
   bool compare = false;
   float compare_split = 0.5f;
@@ -202,7 +205,7 @@ struct MenuModel {
 void draw_menu(const Theme& theme, MenuModel& model);
 /// Draws a small pill at the top of the screen, faded by `alpha` (0 to 1).
 void draw_toast(const Theme& theme, const MenuModel& model, const std::string& text, const std::string& hint,
-                float alpha);
+                float alpha, settings::StatusPlace place, int fps);
 
 /// A paw print: one pad and four toes, centred on `center`, `size` wide.
 void draw_paw(ImDrawList* draw_list, ImVec2 center, float size, ImU32 colour);
