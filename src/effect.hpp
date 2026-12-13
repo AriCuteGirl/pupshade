@@ -3,12 +3,15 @@
 #include <vulkan/vulkan.h>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace pupshade {
 
 struct DeviceData;
 struct SwapchainData;
+struct FrameState;
+class Overlay;
 
 /// Values passed to the effect shader as push constants.
 struct EffectParams {
@@ -16,19 +19,17 @@ struct EffectParams {
   float vibrance = 0.0f;
 };
 
-/// The post-processing pass for one swapchain.
+/// Post-processing and menu for one swapchain.
 ///
-/// For each swapchain image it pre-records a command buffer that copies the
-/// game's finished frame into a private image, then draws the effect from that
-/// copy back into the swapchain image. Recording once per image keeps the
-/// per-frame cost to one vkQueueSubmit.
+/// Each present, it records a command buffer for the presented image that
+/// copies the game's finished frame into a private image, draws the effect
+/// from that copy back into the swapchain image, then draws the menu on top.
 class Effect {
  public:
   /// Builds all resources. Returns null (after logging the reason) if any
   /// step fails; everything created so far is released.
   static std::unique_ptr<Effect> create(DeviceData& device, VkSwapchainKHR swapchain,
-                                        const SwapchainData& info, uint32_t queue_family,
-                                        const EffectParams& params);
+                                        const SwapchainData& info, uint32_t queue_family);
   /// Destroys every resource. The caller must make sure the GPU is idle.
   ~Effect();
 
@@ -36,9 +37,13 @@ class Effect {
   Effect& operator=(const Effect&) = delete;
 
   uint32_t queue_family() const { return queue_family_; }
-  VkCommandBuffer command_buffer(uint32_t image_index) const { return frames_.at(image_index).commands; }
-  /// Signalled when the effect for this image has finished; present waits on it.
-  VkSemaphore done_semaphore(uint32_t image_index) const { return frames_.at(image_index).done; }
+
+  /// Records and submits this frame's work for `image_index`, waiting on the
+  /// game's semaphores. Returns the semaphore the present must wait on, or
+  /// nullopt when there is nothing to do (effects off, menu closed) and the
+  /// present should go through unchanged. Errors are logged.
+  std::optional<VkSemaphore> submit(VkQueue queue, uint32_t image_index, uint32_t wait_count,
+                                    const VkSemaphore* wait_semaphores, const FrameState& frame);
 
  private:
   struct Frame {
@@ -51,16 +56,23 @@ class Effect {
     VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     VkSemaphore done = VK_NULL_HANDLE;
+    VkFence in_flight = VK_NULL_HANDLE;  // signalled when the last submission for this image finished
   };
 
-  explicit Effect(DeviceData& device) : device_(device) {}
+  explicit Effect(DeviceData& device);
 
   bool create_shared(VkFormat format, VkExtent2D extent);
   bool create_frame(Frame& frame, VkFormat format, VkExtent2D extent);
-  bool record(Frame& frame, VkExtent2D extent, const EffectParams& params);
+  void record_effect(const Frame& frame, const EffectParams& params);
+  Overlay* overlay_for(VkQueue queue);
 
   DeviceData& device_;
   uint32_t queue_family_ = 0;
+  VkFormat format_ = VK_FORMAT_UNDEFINED;
+  VkExtent2D extent_{};
+  uint32_t min_image_count_ = 0;
+  std::unique_ptr<Overlay> overlay_;
+  bool overlay_failed_ = false;
   VkRenderPass render_pass_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;

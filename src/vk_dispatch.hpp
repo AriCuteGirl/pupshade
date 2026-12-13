@@ -56,7 +56,12 @@ namespace pupshade {
   X(CmdPushConstants)                \
   X(CmdDraw)                         \
   X(CreateSemaphore)                 \
-  X(DestroySemaphore)
+  X(DestroySemaphore)                \
+  X(CreateFence)                     \
+  X(DestroyFence)                    \
+  X(WaitForFences)                   \
+  X(ResetFences)                     \
+  X(ResetCommandBuffer)
 
 /// Function pointers of the next layer for one device. A pointer is null when
 /// the driver does not expose it (e.g. swapchain functions without

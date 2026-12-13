@@ -49,10 +49,33 @@ core_sources = files(
 layer_sources = core_sources + files(
   'src/dispatch.cpp',
   'src/effect.cpp',
-  'src/hotkey.cpp',
+  'src/fonts.cpp',
+  'src/input.cpp',
   'src/layer.cpp',
+  'src/overlay.cpp',
   'src/runtime.cpp',
+  'src/ui.cpp',
 ) + shader_headers
+
+# Dear ImGui (MIT, vendored at v1.93.1) draws the in-game menu. Its Vulkan
+# backend resolves every function through our dispatch, never the loader.
+imgui_args = ['-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES', '-DIMGUI_DISABLE_OBSOLETE_FUNCTIONS']
+imgui_inc = include_directories('third_party/imgui', 'third_party/imgui/backends', is_system: true)
+imgui = static_library(
+  'imgui',
+  files(
+    'third_party/imgui/imgui.cpp',
+    'third_party/imgui/imgui_draw.cpp',
+    'third_party/imgui/imgui_tables.cpp',
+    'third_party/imgui/imgui_widgets.cpp',
+    'third_party/imgui/backends/imgui_impl_vulkan.cpp',
+  ),
+  cpp_args: imgui_args,
+  include_directories: imgui_inc,
+  gnu_symbol_visibility: 'hidden',
+  pic: true,
+  override_options: ['warning_level=0', 'werror=false'],
+)
 
 exports_map = files('layer/exports.map')  # tracked so edits relink
 
@@ -62,7 +85,11 @@ layer = shared_library(
   cpp_args: [
     '-DPUPSHADE_LAYER_NAME="' + layer_name + '"',
     '-DPUPSHADE_VERSION="' + meson.project_version() + '"',
-  ],
+    # Inter (SIL OFL 1.1) is embedded with .incbin; see src/fonts.cpp.
+    '-DPUPSHADE_FONT_DIR="' + meson.current_source_dir() / 'assets' / 'fonts' + '"',
+  ] + imgui_args,
+  include_directories: imgui_inc,
+  link_with: imgui,
   gnu_symbol_visibility: 'hidden',
   # Games run inside the Steam Linux Runtime container, whose libstdc++ may be
   # older or newer than ours. Linking the C++ runtime statically (and keeping

@@ -22,6 +22,17 @@ void read_float(const char* name, float min, float max, float& value) {
   }
 }
 
+void read_string(const char* name, std::string& value) {
+  if (const char* text = std::getenv(name); text != nullptr && *text != '\0') {
+    value = text;
+  }
+}
+
+bool flag_set(const char* name) {
+  const char* text = std::getenv(name);
+  return text != nullptr && std::string_view(text) == "1";
+}
+
 }  // namespace
 
 std::optional<float> parse_clamped(std::string_view text, float min, float max) {
@@ -37,12 +48,10 @@ Config Config::from_environment() {
   Config config;
   read_float("PUPSHADE_SHARPEN", 0.0f, 1.0f, config.sharpen);
   read_float("PUPSHADE_VIBRANCE", -1.0f, 1.0f, config.vibrance);
-  if (const char* key = std::getenv("PUPSHADE_TOGGLE_KEY"); key != nullptr && *key != '\0') {
-    config.toggle_key = key;
-  }
-  if (const char* off = std::getenv("PUPSHADE_START_OFF"); off != nullptr && std::string_view(off) == "1") {
-    config.start_enabled = false;
-  }
+  read_string("PUPSHADE_MENU_KEY", config.menu_key);
+  read_string("PUPSHADE_TOGGLE_KEY", config.toggle_key);
+  config.start_enabled = !flag_set("PUPSHADE_START_OFF");
+  config.start_menu_open = flag_set("PUPSHADE_MENU_OPEN");
   return config;
 }
 

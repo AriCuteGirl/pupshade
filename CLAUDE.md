@@ -22,6 +22,7 @@ Better-than-ReShade goals: Linux-first, Proton-aware, polished UI, creator-frien
 - Install for user: `./scripts/install-user.sh`
 - Tests need a Vulkan loader + lavapipe (`mesa-vulkan-drivers`); validation used if installed.
 - Build needs `glslangValidator` (shaders are compiled to SPIR-V headers at build time).
+- third_party/imgui is vendored unmodified (v1.93.1); don't edit it, wrap it in src/.
 
 ## Plan
 Architecture plan doc: https://claude.ai/artifact/VqCCdKPADbBXk6jP8MVNfH

@@ -4,9 +4,11 @@ Post-processing, overlays and an in-game menu for Linux games, as a Vulkan layer
 Works with native Vulkan games and with DirectX 9 to 12 games running under Proton
 (through DXVK and VKD3D-Proton).
 
-> **Status: M1, first effect.** One built-in effect, *Clarity* (contrast-adaptive
-> sharpening plus vibrance), toggled with the **Home** key. The in-game menu arrives
-> in M2. See [Roadmap](#roadmap).
+> **Status: M2, in-game menu.** One built-in effect, *Clarity* (contrast-adaptive
+> sharpening plus vibrance). Press **Home** for the menu, **End** to toggle effects.
+> See [Roadmap](#roadmap).
+
+![PupShade menu over a game](docs/screenshots/menu.png)
 
 ## Requirements
 
@@ -54,12 +56,18 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 | `PUPSHADE_LOG_FILE=/path/file.log` | Append the log to a file instead of stderr |
 | `PUPSHADE_SHARPEN=0.6` | Sharpening strength, 0 to 1 |
 | `PUPSHADE_VIBRANCE=0.3` | Vibrance, -1 (muted) to 1 (vivid) |
-| `PUPSHADE_TOGGLE_KEY=Home` | Toggle key, any X11 key name (`F10`, `Scroll_Lock`, ...) |
+| `PUPSHADE_MENU_KEY=Home` | Menu key, any X11 key name (`F10`, `Insert`, ...) |
+| `PUPSHADE_TOGGLE_KEY=End` | Effects on/off key |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
+| `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
 
-The toggle key is read from the game's X server (XWayland or gamescope). With a
-pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there is no toggle yet and effects
-stay on. PupShade stays out of helper processes such as gamescope itself and
+In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or Home closes it.
+While it is open the menu takes the keyboard and mouse, so the game does not see
+them. Slider changes apply live; saving them per game arrives in M3.
+
+Keys and the pointer are read from the game's X server (XWayland or gamescope).
+With a pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there are no hotkeys or menu
+yet and effects stay on. PupShade stays out of helper processes such as gamescope itself and
 Wine's `xalia.exe`.
 
 To check it loaded, launch with `PUPSHADE=1 PUPSHADE_LOG_FILE=/tmp/pupshade.log %command%`
@@ -85,8 +93,8 @@ meson compile -C build/i386
 ```
 
 The smoke tests load the freshly built layer through the real Vulkan loader, present
-frames to a headless swapchain through the effect pass (Mesa lavapipe is enough,
-no GPU needed), and run
+frames to a headless swapchain through the effect pass and the menu (Mesa lavapipe
+is enough, no GPU needed), and run
 under Khronos validation when it is installed. They also check that the layer stays
 dormant without `PUPSHADE=1` and that `DISABLE_PUPSHADE=1` wins.
 
@@ -94,10 +102,13 @@ dormant without `PUPSHADE=1` and that `DISABLE_PUPSHADE=1` wins.
 
 ```
 src/layer.cpp       Loader entry point and Vulkan hooks
-src/effect.*        The post-processing pass, pre-recorded per swapchain image
+src/effect.*        Per-present work: effect pass, then the menu on top
+src/overlay.*       Menu renderer: Dear ImGui context and Vulkan backend
+src/ui.*            Menu design: theme tokens, widgets, layout
+src/fonts.*         Inter, embedded into the library at build time
 src/shaders/        GLSL sources, compiled to SPIR-V at build time
-src/runtime.*       Process-wide state: config, helper-process check, toggle
-src/hotkey.*        Toggle key via libX11, loaded at runtime
+src/runtime.*       Process-wide state: config, hotkeys, live settings, frame timing
+src/input.*         Keyboard and pointer via libX11, loaded at runtime
 src/config.*        Settings from the environment
 src/process.*       Process identity (game exe under Proton)
 src/dispatch.*      Per-instance and per-device state, keyed by dispatch handle
@@ -107,13 +118,15 @@ layer/              Manifest template and exported-symbol list
 cross/              Meson cross file for the 32-bit build
 scripts/            User install and uninstall
 tests/              Unit test and loader smoke tests
+third_party/imgui/  Dear ImGui v1.93.1 (MIT), unmodified
+assets/fonts/       Inter (SIL OFL 1.1)
 ```
 
 ## Roadmap
 
 1. **M0** Pass-through layer, 64 and 32-bit, packaging path. *(done)*
 2. **M1** One built-in effect pass, hotkey toggle. *(done)*
-3. **M2** In-game menu (Dear ImGui), mouse and keyboard.
+3. **M2** In-game menu (Dear ImGui), mouse and keyboard. *(done)*
 4. **M3** Per-game TOML config, hot reload, errors in the menu.
 5. **M4** ReShade FX effects.
 6. **M5** Depth buffer access (flagged), anti-cheat guard.
@@ -125,10 +138,7 @@ Don't enable PupShade in online games with anti-cheat (EasyAntiCheat, BattlEye)
 unless the game explicitly allows post-processing tools. A later milestone will
 switch it off automatically in those games.
 
-## Screenshots
-
-Coming with the M2 menu.
-
 ## License
 
-[MIT](LICENSE)
+PupShade is [MIT](LICENSE). Bundled: [Dear ImGui](third_party/imgui/LICENSE.txt) (MIT)
+and the [Inter](assets/fonts/OFL.txt) typeface (SIL Open Font License 1.1).

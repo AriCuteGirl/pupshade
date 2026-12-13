@@ -4,6 +4,12 @@
 
 namespace pupshade {
 
+unsigned long InstanceData::window_of(VkSurfaceKHR surface) {
+  std::lock_guard lock(surface_mutex);
+  auto it = surface_windows.find(surface);
+  return it == surface_windows.end() ? 0 : it->second;
+}
+
 // Defined here, where Effect is complete, so unique_ptr<Effect> can be destroyed.
 SwapchainData::SwapchainData() = default;
 SwapchainData::SwapchainData(SwapchainData&&) noexcept = default;

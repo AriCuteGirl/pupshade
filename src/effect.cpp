@@ -4,6 +4,8 @@
 
 #include "dispatch.hpp"
 #include "log.hpp"
+#include "overlay.hpp"
+#include "runtime.hpp"
 // SPIR-V generated at build time from src/shaders by glslangValidator.
 #include "clarity_frag.h"
 #include "fullscreen_vert.h"
@@ -49,10 +51,12 @@ VkImageMemoryBarrier image_barrier(VkImage image, VkImageLayout from, VkImageLay
 }  // namespace
 
 std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapchain,
-                                       const SwapchainData& info, uint32_t queue_family,
-                                       const EffectParams& params) {
+                                       const SwapchainData& info, uint32_t queue_family) {
   std::unique_ptr<Effect> effect(new Effect(device));
   effect->queue_family_ = queue_family;
+  effect->format_ = info.format;
+  effect->extent_ = info.extent;
+  effect->min_image_count_ = info.min_image_count;
   const DeviceDispatch& vk = device.vk;
 
   uint32_t image_count = 0;
@@ -74,8 +78,7 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
     return nullptr;
   }
   for (Frame& frame : effect->frames_) {
-    if (!effect->create_frame(frame, info.format, info.extent) ||
-        !effect->record(frame, info.extent, params)) {
+    if (!effect->create_frame(frame, info.format, info.extent)) {
       return nullptr;
     }
   }
@@ -112,6 +115,7 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
       .preserveAttachmentCount = 0,
       .pPreserveAttachments = nullptr,
   };
+  const VkSubpassDependency dependency = present_pass_dependency();
   const VkRenderPassCreateInfo render_pass_info{
       .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
       .pNext = nullptr,
@@ -120,8 +124,8 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
       .pAttachments = &attachment,
       .subpassCount = 1,
       .pSubpasses = &subpass,
-      .dependencyCount = 0,
-      .pDependencies = nullptr,
+      .dependencyCount = 1,
+      .pDependencies = &dependency,
   };
   if (!succeeded(vk.CreateRenderPass(dev, &render_pass_info, nullptr, &render_pass_), "create render pass")) {
     return false;
@@ -316,7 +320,7 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
   const VkCommandPoolCreateInfo pool_create{
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
       .pNext = nullptr,
-      .flags = 0,
+      .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
       .queueFamilyIndex = queue_family_,
   };
   return succeeded(vk.CreateCommandPool(dev, &pool_create, nullptr, &command_pool_), "create command pool");
@@ -427,6 +431,9 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
   if (!succeeded(vk.CreateSemaphore(dev, &semaphore_info, nullptr, &frame.done), "create semaphore"))
     return false;
+  const VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,
+                                     VK_FENCE_CREATE_SIGNALED_BIT};
+  if (!succeeded(vk.CreateFence(dev, &fence_info, nullptr, &frame.in_flight), "create fence")) return false;
 
   const VkCommandBufferAllocateInfo command_info{
       .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -443,15 +450,10 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   return succeeded(device_.set_loader_data(dev, frame.commands), "set loader data on command buffer");
 }
 
-bool Effect::record(Frame& frame, VkExtent2D extent, const EffectParams& params) {
+void Effect::record_effect(const Frame& frame, const EffectParams& params) {
+  const VkExtent2D extent = extent_;
   const DeviceDispatch& vk = device_.vk;
   const VkCommandBuffer cmd = frame.commands;
-
-  // Simultaneous use: the same image can be presented again before the GPU has
-  // finished its previous submission of this buffer.
-  const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
-                                       VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT, nullptr};
-  if (!succeeded(vk.BeginCommandBuffer(cmd, &begin), "begin command buffer")) return false;
 
   // 1. The game's frame becomes a copy source; our copy becomes the destination.
   const VkImageMemoryBarrier to_copy[] = {
@@ -504,14 +506,80 @@ bool Effect::record(Frame& frame, VkExtent2D extent, const EffectParams& params)
   vk.CmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), &params);
   vk.CmdDraw(cmd, 3, 1, 0, 0);
   vk.CmdEndRenderPass(cmd);
-
-  return succeeded(vk.EndCommandBuffer(cmd), "end command buffer");
 }
+
+Overlay* Effect::overlay_for(VkQueue queue) {
+  if (overlay_ == nullptr && !overlay_failed_) {
+    overlay_ = Overlay::create(device_, queue, queue_family_, format_, extent_,
+                               static_cast<uint32_t>(frames_.size()), min_image_count_);
+    overlay_failed_ = overlay_ == nullptr;
+  }
+  return overlay_.get();
+}
+
+std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, uint32_t wait_count,
+                                          const VkSemaphore* wait_semaphores, const FrameState& state) {
+  if (image_index >= frames_.size()) {
+    log::error("present of unknown swapchain image {}", image_index);
+    return std::nullopt;
+  }
+  Overlay* overlay = state.menu_open ? overlay_for(queue) : nullptr;
+  const bool menu = overlay != nullptr && overlay->build(state);
+  if (!state.effects && !menu) {
+    return std::nullopt;
+  }
+
+  const DeviceDispatch& vk = device_.vk;
+  const VkDevice dev = device_.device;
+  const Frame& frame = frames_[image_index];
+  // The previous submission for this image normally finished long ago; this
+  // only waits if the game presents the same image twice in a row very fast.
+  if (!succeeded(vk.WaitForFences(dev, 1, &frame.in_flight, VK_TRUE, UINT64_MAX),
+                 "wait for previous frame") ||
+      !succeeded(vk.ResetFences(dev, 1, &frame.in_flight), "reset fence") ||
+      !succeeded(vk.ResetCommandBuffer(frame.commands, 0), "reset command buffer")) {
+    return std::nullopt;
+  }
+
+  const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                       VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+  if (!succeeded(vk.BeginCommandBuffer(frame.commands, &begin), "begin command buffer")) return std::nullopt;
+  if (state.effects) {
+    const Runtime& runtime = Runtime::get();
+    record_effect(frame, {runtime.sharpen.load(), runtime.vibrance.load()});
+  }
+  if (menu) {
+    overlay->record(frame.commands, frame.framebuffer);
+  }
+  if (!succeeded(vk.EndCommandBuffer(frame.commands), "end command buffer")) return std::nullopt;
+
+  // Run after the game's rendering, then let the present wait for us.
+  const std::vector<VkPipelineStageFlags> wait_stages(wait_count, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  const VkSubmitInfo submit_info{
+      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+      .pNext = nullptr,
+      .waitSemaphoreCount = wait_count,
+      .pWaitSemaphores = wait_semaphores,
+      .pWaitDstStageMask = wait_stages.data(),
+      .commandBufferCount = 1,
+      .pCommandBuffers = &frame.commands,
+      .signalSemaphoreCount = 1,
+      .pSignalSemaphores = &frame.done,
+  };
+  if (!succeeded(vk.QueueSubmit(queue, 1, &submit_info, frame.in_flight), "submit frame")) {
+    return std::nullopt;
+  }
+  return frame.done;
+}
+
+Effect::Effect(DeviceData& device) : device_(device) {}
 
 Effect::~Effect() {
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
+  overlay_.reset();
   for (Frame& frame : frames_) {
+    if (frame.in_flight) vk.DestroyFence(dev, frame.in_flight, nullptr);
     if (frame.done) vk.DestroySemaphore(dev, frame.done, nullptr);
     if (frame.framebuffer) vk.DestroyFramebuffer(dev, frame.framebuffer, nullptr);
     if (frame.swapchain_view) vk.DestroyImageView(dev, frame.swapchain_view, nullptr);

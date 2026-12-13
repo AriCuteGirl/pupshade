@@ -252,7 +252,9 @@ int main(int argc, char** argv) {
   const std::string layer_name = argv[1];
   const fs::path manifest = argv[2];
   const fs::path work_dir = argv[3];
-  const bool expect_active = std::strcmp(argv[4], "active") == 0;
+  // "active": effect only; "menu": effect plus the in-game menu; else dormant.
+  const bool expect_menu = std::strcmp(argv[4], "menu") == 0;
+  const bool expect_active = expect_menu || std::strcmp(argv[4], "active") == 0;
 
   bool listed = false;
   try {
@@ -290,6 +292,7 @@ int main(int argc, char** argv) {
     expect(log.find("effect ready: ") != std::string::npos, "effect pass is built and used");
     expect(log.find("device destroyed after 3 presented frames") != std::string::npos, "layer counts frames");
     expect(log.find("[pupshade error]") == std::string::npos, "layer logs no errors");
+    expect(expect_menu == (log.find("menu ready") != std::string::npos), "menu is built only when open");
   } else {
     expect(!activated, "layer stays dormant");
   }

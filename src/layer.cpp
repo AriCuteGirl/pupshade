@@ -1,14 +1,16 @@
 // PupShade Vulkan layer entry points.
 //
 // Every call goes to the next layer or the driver. On vkQueuePresentKHR the
-// layer submits its effect pass for the presented images first and makes the
-// present wait for it. In helper processes (gamescope, Wine helpers) or with
-// effects toggled off, presents pass straight through.
+// layer submits its effect and menu pass for the presented image first and
+// makes the present wait for it. In helper processes (gamescope, Wine helpers)
+// or with effects off and the menu closed, presents pass straight through.
 
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -83,6 +85,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* create
   const char* app_name = app != nullptr && app->pApplicationName != nullptr ? app->pApplicationName : "?";
   const char* engine = app != nullptr && app->pEngineName != nullptr ? app->pEngineName : "?";
   if (runtime.active()) {
+    if (std::string_view(engine) != "?") runtime.set_engine(engine);
     log::info("{} {} active in '{}' (app '{}', engine '{}')", PUPSHADE_LAYER_NAME, PUPSHADE_VERSION,
               process::label(runtime.identity()), app_name, engine);
   }
@@ -100,6 +103,74 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocati
   }
   data->destroy_instance(instance, allocator);
   log::debug("instance destroyed");
+}
+
+// Mirrors of VkXlibSurfaceCreateInfoKHR / VkXcbSurfaceCreateInfoKHR, so the
+// layer builds without X11 headers. Only the window field is read.
+struct XlibSurfaceCreateInfo {
+  VkStructureType sType;
+  const void* pNext;
+  VkFlags flags;
+  void* dpy;
+  unsigned long window;
+};
+struct XcbSurfaceCreateInfo {
+  VkStructureType sType;
+  const void* pNext;
+  VkFlags flags;
+  void* connection;
+  uint32_t window;
+};
+using CreateXlibSurface = VkResult(VKAPI_PTR*)(VkInstance, const XlibSurfaceCreateInfo*,
+                                               const VkAllocationCallbacks*, VkSurfaceKHR*);
+using CreateXcbSurface = VkResult(VKAPI_PTR*)(VkInstance, const XcbSurfaceCreateInfo*,
+                                              const VkAllocationCallbacks*, VkSurfaceKHR*);
+
+/// Calls the next layer's surface constructor and remembers the X window.
+template <typename Fn, typename Info>
+VkResult create_x11_surface(const char* name, VkInstance instance, const Info* create_info,
+                            const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
+  InstanceData* data = instances().find(dispatch_key(instance));
+  Fn next = data != nullptr ? load<Fn>(data->next_get_instance_proc_addr, instance, name) : nullptr;
+  if (next == nullptr) {
+    log::error("{}: unknown instance or extension not enabled", name);
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  const VkResult result = next(instance, create_info, allocator, surface);
+  if (result == VK_SUCCESS) {
+    std::lock_guard lock(data->surface_mutex);
+    data->surface_windows[*surface] = static_cast<unsigned long>(create_info->window);
+  }
+  return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateXlibSurfaceKHR(VkInstance instance, const XlibSurfaceCreateInfo* info,
+                                                    const VkAllocationCallbacks* allocator,
+                                                    VkSurfaceKHR* surface) {
+  return create_x11_surface<CreateXlibSurface>("vkCreateXlibSurfaceKHR", instance, info, allocator, surface);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateXcbSurfaceKHR(VkInstance instance, const XcbSurfaceCreateInfo* info,
+                                                   const VkAllocationCallbacks* allocator,
+                                                   VkSurfaceKHR* surface) {
+  return create_x11_surface<CreateXcbSurface>("vkCreateXcbSurfaceKHR", instance, info, allocator, surface);
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
+                                             const VkAllocationCallbacks* allocator) {
+  InstanceData* data = instances().find(dispatch_key(instance));
+  auto next = data != nullptr ? load<PFN_vkDestroySurfaceKHR>(data->next_get_instance_proc_addr, instance,
+                                                              "vkDestroySurfaceKHR")
+                              : nullptr;
+  if (next == nullptr) {
+    log::error("vkDestroySurfaceKHR: unknown instance");
+    return;
+  }
+  {
+    std::lock_guard lock(data->surface_mutex);
+    data->surface_windows.erase(surface);
+  }
+  next(instance, surface, allocator);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
@@ -231,6 +302,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,
   swapchain_data.min_image_count = info.minImageCount;
   swapchain_data.present_mode = info.presentMode;
   swapchain_data.effect_capable = capable;
+  swapchain_data.window = data->instance->window_of(create_info->surface);
+  if (capable && swapchain_data.window != 0) {
+    Runtime::get().set_window(swapchain_data.window);
+  }
   {
     std::lock_guard lock(data->swapchain_mutex);
     data->swapchains[*swapchain] = std::move(swapchain_data);
@@ -272,7 +347,7 @@ Effect* effect_for(DeviceData& data, VkSwapchainKHR swapchain, uint32_t queue_fa
   SwapchainData& sc = it->second;
   if (!sc.effect_capable || sc.effect_failed) return nullptr;
   if (sc.effect != nullptr) {
-    // Pre-recorded command buffers belong to one queue family.
+    // Command buffers belong to one queue family.
     return sc.effect->queue_family() == queue_family ? sc.effect.get() : nullptr;
   }
   if ((data.queue_families.at(queue_family).queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) {
@@ -280,8 +355,7 @@ Effect* effect_for(DeviceData& data, VkSwapchainKHR swapchain, uint32_t queue_fa
     sc.effect_failed = true;
     return nullptr;
   }
-  const Config& config = Runtime::get().config();
-  sc.effect = Effect::create(data, swapchain, sc, queue_family, {config.sharpen, config.vibrance});
+  sc.effect = Effect::create(data, swapchain, sc, queue_family);
   sc.effect_failed = sc.effect == nullptr;
   return sc.effect.get();
 }
@@ -302,52 +376,31 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
 
   Runtime& runtime = Runtime::get();
   const std::optional<uint32_t> family = data->family_of(queue);
-  if (!runtime.active() || !family || !runtime.effects_enabled()) {
+  if (!runtime.active() || !family) {
+    return data->vk.QueuePresentKHR(queue, present_info);
+  }
+  // Input and the hotkeys are handled even with effects off, so End and Home
+  // always work. Multi-swapchain presents (rare) pass through.
+  const FrameState state = runtime.begin_frame();
+  if ((!state.effects && !state.menu_open) || present_info->swapchainCount != 1) {
     return data->vk.QueuePresentKHR(queue, present_info);
   }
 
-  const uint32_t count = present_info->swapchainCount;
-  std::vector<VkCommandBuffer> commands;
-  std::vector<VkSemaphore> done;
-  commands.reserve(count);
-  done.reserve(count);
+  std::optional<VkSemaphore> done;
   {
     std::lock_guard lock(data->swapchain_mutex);
-    for (uint32_t i = 0; i < count; ++i) {
-      Effect* effect = effect_for(*data, present_info->pSwapchains[i], *family);
-      if (effect == nullptr) {
-        // All or nothing keeps one submit per present; mixed presents are rare.
-        return data->vk.QueuePresentKHR(queue, present_info);
-      }
-      commands.push_back(effect->command_buffer(present_info->pImageIndices[i]));
-      done.push_back(effect->done_semaphore(present_info->pImageIndices[i]));
+    if (Effect* effect = effect_for(*data, present_info->pSwapchains[0], *family)) {
+      done = effect->submit(queue, present_info->pImageIndices[0], present_info->waitSemaphoreCount,
+                            present_info->pWaitSemaphores, state);
     }
   }
-
-  // Run after the game's rendering (its present semaphores), then present
-  // once the effect has finished.
-  const std::vector<VkPipelineStageFlags> wait_stages(present_info->waitSemaphoreCount,
-                                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-  const VkSubmitInfo submit{
-      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-      .pNext = nullptr,
-      .waitSemaphoreCount = present_info->waitSemaphoreCount,
-      .pWaitSemaphores = present_info->pWaitSemaphores,
-      .pWaitDstStageMask = wait_stages.data(),
-      .commandBufferCount = count,
-      .pCommandBuffers = commands.data(),
-      .signalSemaphoreCount = count,
-      .pSignalSemaphores = done.data(),
-  };
-  const VkResult submitted = data->vk.QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
-  if (submitted != VK_SUCCESS) {
-    log::error("effect submit failed (VkResult {})", static_cast<int>(submitted));
-    return submitted;
+  if (!done) {
+    return data->vk.QueuePresentKHR(queue, present_info);
   }
 
   VkPresentInfoKHR present = *present_info;
-  present.waitSemaphoreCount = count;
-  present.pWaitSemaphores = done.data();
+  present.waitSemaphoreCount = 1;
+  present.pWaitSemaphores = &*done;
   return data->vk.QueuePresentKHR(queue, &present);
 }
 
@@ -381,6 +434,14 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
   return next;
 }
 
+/// Instance-level functions this layer intercepts once the instance exists.
+PFN_vkVoidFunction instance_hook(std::string_view name) {
+  if (name == "vkCreateXlibSurfaceKHR") return reinterpret_cast<PFN_vkVoidFunction>(&CreateXlibSurfaceKHR);
+  if (name == "vkCreateXcbSurfaceKHR") return reinterpret_cast<PFN_vkVoidFunction>(&CreateXcbSurfaceKHR);
+  if (name == "vkDestroySurfaceKHR") return reinterpret_cast<PFN_vkVoidFunction>(&DestroySurfaceKHR);
+  return nullptr;
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance, const char* name) {
   if (name == nullptr) {
     return nullptr;
@@ -400,6 +461,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
   }
   const PFN_vkVoidFunction next = data->next_get_instance_proc_addr(instance, name);
   if (next != nullptr) {
+    if (PFN_vkVoidFunction hook = instance_hook(fn)) {
+      return hook;
+    }
     if (PFN_vkVoidFunction hook = device_hook(fn)) {
       return hook;
     }

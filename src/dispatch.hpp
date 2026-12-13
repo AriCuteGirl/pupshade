@@ -33,6 +33,13 @@ struct InstanceData {
   PFN_vkGetPhysicalDeviceMemoryProperties get_memory_properties = nullptr;
   PFN_vkGetPhysicalDeviceQueueFamilyProperties get_queue_family_properties = nullptr;
   PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get_surface_capabilities = nullptr;
+
+  /// X11 window behind each Xlib/XCB surface, so the menu can read the
+  /// pointer relative to the game window. Guarded by surface_mutex.
+  std::mutex surface_mutex;
+  std::unordered_map<VkSurfaceKHR, unsigned long> surface_windows;
+  /// Returns the window for `surface`, or 0 when it is not an X11 surface.
+  unsigned long window_of(VkSurfaceKHR surface);
 };
 
 struct SwapchainData {
@@ -40,6 +47,8 @@ struct SwapchainData {
   VkFormat format = VK_FORMAT_UNDEFINED;
   uint32_t min_image_count = 0;
   VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+  /// X11 window this swapchain presents to; 0 when unknown (Wayland, headless).
+  unsigned long window = 0;
   /// False when the surface cannot give us the image usages the effect needs.
   bool effect_capable = false;
   /// Set after a failed effect setup, so we do not retry every frame.

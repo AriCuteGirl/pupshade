@@ -4,7 +4,7 @@
 #include <string_view>
 
 #include "config.hpp"
-#include "hotkey.hpp"
+#include "input.hpp"
 #include "log.hpp"
 #include "process.hpp"
 

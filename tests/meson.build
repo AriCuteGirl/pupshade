@@ -34,6 +34,15 @@ test('layer active with PUPSHADE=1', smoke,
   args: [layer_name, manifest, here / 'active', 'active'],
   env: base_env + {'PUPSHADE': '1', 'PUPSHADE_LOG_FILE': here / 'active' / 'pupshade.log'},
   depends: layer, is_parallel: false)
+test('menu open draws over the effect', smoke,
+  args: [layer_name, manifest, here / 'menu', 'menu'],
+  env: base_env + {'PUPSHADE': '1', 'PUPSHADE_MENU_OPEN': '1', 'PUPSHADE_LOG_FILE': here / 'menu' / 'pupshade.log'},
+  depends: layer, is_parallel: false)
+test('menu open with effects off', smoke,
+  args: [layer_name, manifest, here / 'menu-only', 'menu'],
+  env: base_env + {'PUPSHADE': '1', 'PUPSHADE_MENU_OPEN': '1', 'PUPSHADE_START_OFF': '1',
+                   'PUPSHADE_LOG_FILE': here / 'menu-only' / 'pupshade.log'},
+  depends: layer, is_parallel: false)
 test('layer dormant without PUPSHADE', smoke,
   args: [layer_name, manifest, here / 'dormant', 'dormant'],
   env: base_env + {'PUPSHADE_LOG_FILE': here / 'dormant' / 'pupshade.log'},
