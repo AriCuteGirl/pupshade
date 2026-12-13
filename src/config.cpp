@@ -22,9 +22,14 @@ void read_float(const char* name, float min, float max, float& value) {
   }
 }
 
-void read_string(const char* name, std::string& value) {
-  if (const char* text = std::getenv(name); text != nullptr && *text != '\0') {
-    value = text;
+void read_binding(const char* name, keybind::Binding& value) {
+  const char* text = std::getenv(name);
+  if (text == nullptr || *text == '\0') return;
+  if (auto binding = keybind::parse(text); binding && !keybind::is_reserved(*binding)) {
+    value = *binding;
+  } else {
+    log::warn("{}='{}' is not a usable key (try Home, F10 or Ctrl+F10); using {}", name, text,
+              keybind::to_string(value));
   }
 }
 
@@ -44,13 +49,21 @@ std::optional<float> parse_clamped(std::string_view text, float min, float max) 
   return std::clamp(value, min, max);
 }
 
-Config Config::from_environment() {
+Config Config::from_environment(const settings::Settings& base) {
   Config config;
-  read_float("PUPSHADE_SHARPEN", 0.0f, 1.0f, config.sharpen);
-  read_float("PUPSHADE_VIBRANCE", -1.0f, 1.0f, config.vibrance);
-  read_string("PUPSHADE_MENU_KEY", config.menu_key);
-  read_string("PUPSHADE_TOGGLE_KEY", config.toggle_key);
-  config.start_enabled = !flag_set("PUPSHADE_START_OFF");
+  settings::Settings& s = config.settings;
+  s = base;
+  read_float("PUPSHADE_SHARPEN", 0.0f, 1.0f, s.sharpen);
+  read_float("PUPSHADE_VIBRANCE", -1.0f, 1.0f, s.vibrance);
+  read_binding("PUPSHADE_MENU_KEY", s.menu_key);
+  read_binding("PUPSHADE_TOGGLE_KEY", s.effects_key);
+  if (s.menu_key == s.effects_key) {
+    log::warn("menu and effects keys are both {}; using {} and {}", keybind::to_string(s.menu_key),
+              keybind::to_string(base.menu_key), keybind::to_string(base.effects_key));
+    s.menu_key = base.menu_key;
+    s.effects_key = base.effects_key;
+  }
+  if (flag_set("PUPSHADE_START_OFF")) s.effects = false;
   config.start_menu_open = flag_set("PUPSHADE_MENU_OPEN");
   return config;
 }

@@ -257,23 +257,113 @@ void stats_card(const Theme& theme, const MenuModel& model) {
        std::format("{} × {}", model.width, model.height).c_str());
 }
 
-void key_chip(const Theme& theme, const MenuModel& model, const std::string& key, const char* action) {
+/// A key cap that can be clicked to rebind it. While `listening` it pulses and
+/// asks for a key. Returns true when clicked.
+bool key_button(const Theme& theme, const MenuModel& model, const char* id, const std::string& key,
+                bool listening, bool fixed) {
+  const std::string text = listening ? "Press a key…" : key;
   ImGui::PushFont(model.semibold, theme.px(theme.font_small));
-  const ImVec2 size = ImGui::CalcTextSize(key.c_str());
-  const ImVec2 pad{theme.px(6.0f), theme.px(2.0f)};
+  const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
+  const ImVec2 pad{theme.px(10.0f), theme.px(4.0f)};
+  const ImVec2 size{std::max(text_size.x + pad.x * 2, theme.px(64.0f)), text_size.y + pad.y * 2};
   const ImVec2 pos = ImGui::GetCursorScreenPos();
-  ImDrawList* draw = ImGui::GetWindowDrawList();
-  const ImVec2 end{pos.x + size.x + pad.x * 2, pos.y + size.y + pad.y * 2};
-  draw->AddRectFilled(pos, end, theme.u32(theme.control), theme.px(6.0f));
-  draw->AddRect(pos, end, theme.u32(theme.border), theme.px(6.0f));
-  draw->AddText({pos.x + pad.x, pos.y + pad.y}, theme.u32(theme.text), key.c_str());
-  ImGui::Dummy({end.x - pos.x, end.y - pos.y});
-  ImGui::PopFont();
+  const bool clicked = fixed ? (ImGui::Dummy(size), false) : ImGui::InvisibleButton(id, size);
+  const bool hovered = !fixed && ImGui::IsItemHovered();
+  const bool held = !fixed && ImGui::IsItemActive();
 
-  ImGui::SameLine(0, theme.px(6.0f));
-  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + pad.y);
-  text_colored(theme, theme.text_muted, model.regular, theme.font_small, action);
-  ImGui::SameLine(0, theme.px(theme.space_l));
+  ImVec4 fill = theme.control;
+  ImVec4 edge = theme.border;
+  ImVec4 ink = fixed ? theme.text_muted : theme.text;
+  if (listening) {
+    // A slow breathing glow while waiting for the key.
+    const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.0f);
+    fill = with_alpha(theme.accent_soft, 0.7f + 0.3f * pulse);
+    edge = with_alpha(theme.accent, 0.6f + 0.4f * pulse);
+    ink = theme.accent_hover;
+  } else if (held) {
+    fill = theme.accent_soft;
+    edge = theme.accent_active;
+  } else if (hovered) {
+    fill = theme.control_hover;
+    edge = with_alpha(theme.accent, 0.7f);
+  }
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 end{pos.x + size.x, pos.y + size.y};
+  const float radius = theme.px(theme.radius_control);
+  // A key-cap lip: a slightly darker band at the bottom.
+  draw->AddRectFilled({pos.x, pos.y + theme.px(2.0f)}, {end.x, end.y + theme.px(2.0f)},
+                      theme.u32(with_alpha(theme.shadow, 0.5f)), radius);
+  draw->AddRectFilled(pos, end, theme.u32(fill), radius);
+  draw->AddRect(pos, end, theme.u32(edge), radius, listening ? theme.px(1.5f) : 1.0f);
+  draw->AddText({pos.x + (size.x - text_size.x) * 0.5f, pos.y + pad.y}, theme.u32(ink), text.c_str());
+  if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+    const float inset = -theme.px(3.0f);
+    draw->AddRect({pos.x + inset, pos.y + inset}, {end.x - inset, end.y - inset}, theme.u32(theme.accent),
+                  radius - inset, theme.px(2.0f));
+  }
+  ImGui::PopFont();
+  if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  return clicked;
+}
+
+/// One "action ........ [key]" line of the Controls card.
+void control_row(const Theme& theme, MenuModel& model, const Card& card, float left, const char* action,
+                 const char* id, const std::string& key, Hotkey hotkey) {
+  const bool fixed = hotkey == Hotkey::None;
+  const bool listening = !fixed && model.listening == hotkey;
+  const float row_height = theme.px(26.0f);
+  const float y = ImGui::GetCursorPosY();
+  ImGui::SetCursorPosY(y + (row_height - theme.px(theme.font_body)) * 0.5f - theme.px(1.0f));
+  text_colored(theme, fixed ? theme.text_muted : theme.text, model.regular, theme.font_body, action);
+
+  ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+  const std::string shown = listening ? "Press a key…" : key;
+  const float width = std::max(ImGui::CalcTextSize(shown.c_str()).x + theme.px(20.0f), theme.px(64.0f));
+  ImGui::PopFont();
+  card_right(card, left, width);
+  ImGui::SetCursorPosY(y);
+  if (key_button(theme, model, id, key, listening, fixed)) {
+    model.rebind_request = listening ? Hotkey::None : hotkey;
+  }
+  ImGui::SetCursorPosY(y + row_height);
+  ImGui::Dummy({0, theme.px(theme.space_s)});  // ImGui wants an item after moving the cursor
+}
+
+void controls_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##controls_card");
+  const float left = ImGui::GetCursorPosX();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Controls");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               model.listening != Hotkey::None ? "Press the new key or combo. Esc cancels."
+                                               : "Click a key to change it. Saved for this game.");
+  ImGui::Dummy({0, theme.px(theme.space_s)});
+  control_row(theme, model, card, left, "Open menu", "##bind_menu", model.menu_key, Hotkey::Menu);
+  control_row(theme, model, card, left, "Effects on / off", "##bind_effects", model.effects_key,
+              Hotkey::Effects);
+  control_row(theme, model, card, left, "Close menu", "##bind_close", "Esc", Hotkey::None);
+  if (!model.controls_notice.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + card.inner_width());
+    text_colored(theme, theme.accent_hover, model.regular, theme.font_small, model.controls_notice);
+    ImGui::PopTextWrapPos();
+  }
+}
+
+/// A soft pink banner for problems the player should know about.
+void notice_banner(const Theme& theme, const MenuModel& model, const std::string& message) {
+  const float width = ImGui::GetContentRegionAvail().x;
+  const ImVec2 pad{theme.px(theme.space_m), theme.px(theme.space_s)};
+  ImGui::PushFont(model.regular, theme.px(theme.font_small));
+  const float wrap = width - pad.x * 2;
+  const ImVec2 text_size = ImGui::CalcTextSize(message.c_str(), nullptr, false, wrap);
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const ImVec2 end{pos.x + width, pos.y + text_size.y + pad.y * 2};
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(pos, end, theme.u32(theme.accent_soft), theme.px(theme.radius_card));
+  draw->AddRect(pos, end, theme.u32(with_alpha(theme.accent, 0.45f)), theme.px(theme.radius_card));
+  draw->AddText(nullptr, 0.0f, {pos.x + pad.x, pos.y + pad.y}, theme.u32(theme.text), message.c_str(),
+                nullptr, wrap);
+  ImGui::Dummy({width, end.y - pos.y + theme.px(theme.space_xs)});
+  ImGui::PopFont();
 }
 
 }  // namespace
@@ -371,13 +461,12 @@ void draw_menu(const Theme& theme, MenuModel& model) {
       text_colored(theme, theme.text_muted, model.regular, theme.font_small, subtitle);
       ImGui::Dummy({0, theme.px(theme.space_xs)});
     }
+    if (!model.settings_error.empty()) {
+      notice_banner(theme, model, model.settings_error);
+    }
     effects_card(theme, model);
+    controls_card(theme, model);
     stats_card(theme, model);
-    key_chip(theme, model, model.menu_key, "Menu");
-    key_chip(theme, model, model.effects_key, "Effects");
-    key_chip(theme, model, "Esc", "Close");
-    ImGui::NewLine();
-    ImGui::Dummy({0, theme.px(theme.space_xs)});
 
     // Soft drop shadow behind the window.
     const ImVec2 pos = ImGui::GetWindowPos();

@@ -159,13 +159,11 @@ std::unique_ptr<Overlay> Overlay::create(DeviceData& device, VkQueue queue, uint
   }
   overlay->backend_ready_ = true;
 
-  const Runtime& runtime = Runtime::get();
   ui::MenuModel& model = overlay->model_;
   model.version = "v" PUPSHADE_VERSION;
-  model.menu_key = runtime.config().menu_key;
-  model.effects_key = runtime.config().toggle_key;
-  model.default_sharpen = runtime.config().sharpen;
-  model.default_vibrance = runtime.config().vibrance;
+  const settings::Settings defaults;
+  model.default_sharpen = defaults.sharpen;
+  model.default_vibrance = defaults.vibrance;
   model.width = extent.width;
   model.height = extent.height;
   log::info("menu ready ({:.2f}x scale)", overlay->theme_.scale);
@@ -199,14 +197,17 @@ bool Overlay::build(const FrameState& frame) {
   }
   io.AddMouseButtonEvent(ImGuiMouseButton_Left, input.left_button);
   io.AddMouseButtonEvent(ImGuiMouseButton_Right, input.right_button);
-  io.AddKeyEvent(ImGuiKey_UpArrow, input.down(Key::Up));
-  io.AddKeyEvent(ImGuiKey_DownArrow, input.down(Key::Down));
-  io.AddKeyEvent(ImGuiKey_LeftArrow, input.down(Key::Left));
-  io.AddKeyEvent(ImGuiKey_RightArrow, input.down(Key::Right));
-  io.AddKeyEvent(ImGuiKey_Enter, input.down(Key::Enter));
-  io.AddKeyEvent(ImGuiKey_Space, input.down(Key::Space));
-  io.AddKeyEvent(ImGuiKey_Tab, input.down(Key::Tab));
-  io.AddKeyEvent(ImGuiMod_Shift, input.down(Key::Shift));
+  // While a new hotkey is being captured, the keys belong to that, not to navigation
+  // (Enter would otherwise click the focused key button again).
+  const auto key = [&](Key k) { return !frame.capturing && input.down(k); };
+  io.AddKeyEvent(ImGuiKey_UpArrow, key(Key::Up));
+  io.AddKeyEvent(ImGuiKey_DownArrow, key(Key::Down));
+  io.AddKeyEvent(ImGuiKey_LeftArrow, key(Key::Left));
+  io.AddKeyEvent(ImGuiKey_RightArrow, key(Key::Right));
+  io.AddKeyEvent(ImGuiKey_Enter, key(Key::Enter));
+  io.AddKeyEvent(ImGuiKey_Space, key(Key::Space));
+  io.AddKeyEvent(ImGuiKey_Tab, key(Key::Tab));
+  io.AddKeyEvent(ImGuiMod_Shift, key(Key::Shift));
 
   Runtime& runtime = Runtime::get();
   ui::MenuModel& model = model_;
@@ -218,6 +219,15 @@ bool Overlay::build(const FrameState& frame) {
   model.sharpen = runtime.sharpen.load();
   model.vibrance = runtime.vibrance.load();
   model.close_requested = false;
+  model.menu_key = keybind::label(runtime.binding(Key::Menu));
+  model.effects_key = keybind::label(runtime.binding(Key::Effects));
+  const std::optional<Key> listening = runtime.rebinding();
+  model.listening = !listening                ? ui::Hotkey::None
+                    : *listening == Key::Menu ? ui::Hotkey::Menu
+                                              : ui::Hotkey::Effects;
+  model.controls_notice = runtime.controls_notice();
+  model.settings_error = runtime.settings_error();
+  model.rebind_request.reset();
 
   ImGui_ImplVulkan_NewFrame();
   ImGui::NewFrame();
@@ -231,6 +241,19 @@ bool Overlay::build(const FrameState& frame) {
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;
+  if (model.rebind_request) {
+    switch (*model.rebind_request) {
+      case ui::Hotkey::None:
+        runtime.request_rebind(std::nullopt);
+        break;
+      case ui::Hotkey::Menu:
+        runtime.request_rebind(Key::Menu);
+        break;
+      case ui::Hotkey::Effects:
+        runtime.request_rebind(Key::Effects);
+        break;
+    }
+  }
   return true;
 }
 

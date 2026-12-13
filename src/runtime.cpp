@@ -1,5 +1,8 @@
 #include "runtime.hpp"
 
+#include <format>
+#include <tuple>
+
 #include "helper_channel.hpp"
 #include "input_filter.hpp"
 #include "log.hpp"
@@ -18,13 +21,48 @@ Runtime::Runtime() : identity_(process::current()) {
     log::debug("'{}' is a helper process; passing through", process::label(identity_));
     return;
   }
-  config_ = Config::from_environment();
-  sharpen = config_.sharpen;
-  vibrance = config_.vibrance;
-  effects_enabled = config_.start_enabled;
-  input_ = X11Input::open(config_.menu_key, config_.toggle_key);
-  if (active_) helper_channel::open(process::label(identity_));
+
+  settings::Settings from_files;
+  if (const std::filesystem::path dir = settings::config_dir(); !dir.empty()) {
+    global_file_.emplace(dir / "pupshade.toml");
+    game_file_.emplace(dir / "games" / settings::game_file_name(process::label(identity_)));
+    for (settings::File* file : {&*global_file_, &*game_file_}) {
+      std::vector<std::string> unknown;
+      std::string error = file->load(from_files, &unknown);
+      for (const std::string& key : unknown)
+        log::warn("{}: unknown setting '{}' ignored", file->path().string(), key);
+      if (!error.empty()) report_settings_error(*file, error + ". Fix the file and it reloads by itself.");
+    }
+    log::info("settings: {}", game_file_->path().string());
+  } else {
+    log::warn("neither XDG_CONFIG_HOME nor HOME is set: settings will not be saved");
+  }
+
+  config_ = Config::from_environment(from_files);
+  const settings::Settings& start = config_.settings;
+  sharpen = start.sharpen;
+  vibrance = start.vibrance;
+  effects_enabled = start.effects;
+  menu_binding_ = start.menu_key;
+  effects_binding_ = start.effects_key;
+  input_ = X11Input::open(menu_binding_, effects_binding_);
+  if (input_ != nullptr) {
+    log::info("press {} for the menu, {} to toggle effects", keybind::to_string(menu_binding_),
+              keybind::to_string(effects_binding_));
+  }
+  // Launch-option overrides are not written back until something changes.
+  saved_ = pending_ = current_settings();
+  helper_channel::open(process::label(identity_));
   menu_open = config_.start_menu_open;
+}
+
+settings::Settings Runtime::current_settings() const {
+  return {effects_enabled.load(), sharpen.load(), vibrance.load(), menu_binding_, effects_binding_};
+}
+
+void Runtime::report_settings_error(const settings::File& file, std::string error) {
+  log::error("{}: {}", file.path().string(), error);
+  settings_error_ = std::format("{}: {}", file.path().filename().string(), error);
 }
 
 void Runtime::set_window(unsigned long window) {
@@ -50,15 +88,20 @@ FrameState Runtime::begin_frame() {
 
   if (input_ != nullptr) {
     frame.input = input_->poll(menu_open.load());
-    if (menu_press_.update(frame.input.down(Key::Menu))) {
-      menu_open = !menu_open.load();
-    }
-    if (escape_press_.update(frame.input.down(Key::Escape)) && menu_open.load()) {
-      menu_open = false;
-    }
-    if (effects_press_.update(frame.input.down(Key::Effects))) {
-      effects_enabled = !effects_enabled.load();
-      log::info("effects {}", effects_enabled.load() ? "on" : "off");
+    // Detectors always see the keys, so a key used while rebinding never fires later.
+    const bool menu_pressed = menu_press_.update(frame.input.down(Key::Menu));
+    const bool escape_pressed = escape_press_.update(frame.input.down(Key::Escape));
+    const bool effects_pressed = effects_press_.update(frame.input.down(Key::Effects));
+    if (rebinding_) {
+      frame.capturing = true;
+      handle_capture();
+    } else {
+      if (menu_pressed) menu_open = !menu_open.load();
+      if (escape_pressed && menu_open.load()) menu_open = false;
+      if (effects_pressed) {
+        effects_enabled = !effects_enabled.load();
+        log::info("effects {}", effects_enabled.load() ? "on" : "off");
+      }
     }
     // Keep game input out of the menu while it is open.
     const bool open = menu_open.load();
@@ -70,9 +113,133 @@ FrameState Runtime::begin_frame() {
     // helper (helper/) hides them.
     helper_channel::set_block_input(open);
   }
+  sync_settings(now);
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();
   return frame;
+}
+
+void Runtime::handle_capture() {
+  if (!menu_open.load()) {
+    rebinding_.reset();
+    return;
+  }
+  const std::optional<keybind::Binding> pressed = input_->capture();
+  if (!pressed) return;
+  const Key target = *rebinding_;
+  rebinding_.reset();
+  if (keybind::is_reserved(*pressed)) return;  // Esc cancels
+
+  keybind::Binding& binding = target == Key::Menu ? menu_binding_ : effects_binding_;
+  const keybind::Binding& other = target == Key::Menu ? effects_binding_ : menu_binding_;
+  if (*pressed == binding) {
+    controls_notice_.clear();
+    return;
+  }
+  if (*pressed == other) {
+    controls_notice_ = std::format("{} already {}", keybind::label(*pressed),
+                                   target == Key::Menu ? "toggles effects" : "opens the menu");
+    return;
+  }
+  if (!input_->set_binding(target, *pressed)) {
+    controls_notice_ = std::format("{} can't be used as a hotkey", keybind::label(*pressed));
+    return;
+  }
+  binding = *pressed;
+  controls_notice_.clear();
+  // The key is still down: count this press as seen, so a new menu key does not
+  // immediately close the menu.
+  (target == Key::Menu ? menu_press_ : effects_press_).update(true);
+  log::info("{} key is now {}", target == Key::Menu ? "menu" : "effects", keybind::to_string(binding));
+}
+
+void Runtime::apply(const settings::Settings& s) {
+  effects_enabled = s.effects;
+  sharpen = s.sharpen;
+  vibrance = s.vibrance;
+  for (const auto& [key, wanted, live] : {std::tuple{Key::Menu, &s.menu_key, &menu_binding_},
+                                          std::tuple{Key::Effects, &s.effects_key, &effects_binding_}}) {
+    if (input_ == nullptr || input_->set_binding(key, *wanted)) {
+      *live = *wanted;
+    } else {
+      report_settings_error(*game_file_, std::format("unknown key '{}'; keeping {}",
+                                                     keybind::to_string(*wanted), keybind::to_string(*live)));
+    }
+  }
+}
+
+void Runtime::sync_settings(Clock::time_point now) {
+  if (!game_file_) return;
+  using namespace std::chrono_literals;
+
+  if (now >= next_disk_check_) {
+    next_disk_check_ = now + 1s;
+    const bool global_changed = global_file_->changed_on_disk();
+    if (global_changed || game_file_->changed_on_disk()) {
+      // Layered over the live values, so a broken file changes nothing.
+      settings::Settings loaded = current_settings();
+      settings_error_.clear();
+      for (settings::File* file : {&*global_file_, &*game_file_}) {
+        if (file == &*global_file_ && !global_changed) continue;
+        std::vector<std::string> unknown;
+        std::string error = file->load(loaded, &unknown);
+        for (const std::string& key : unknown) {
+          log::warn("{}: unknown setting '{}' ignored", file->path().string(), key);
+        }
+        if (!error.empty()) report_settings_error(*file, error + ". Fix the file and it reloads by itself.");
+      }
+      apply(loaded);
+      saved_ = pending_ = current_settings();
+      log::info("settings reloaded from disk");
+      return;
+    }
+  }
+
+  const settings::Settings live = current_settings();
+  if (live != pending_) {
+    pending_ = live;
+    changed_at_ = now;
+  }
+  if (pending_ != saved_ && now - changed_at_ >= 1s) {
+    if (std::string error = game_file_->save(pending_, process::label(identity_)); !error.empty()) {
+      report_settings_error(*game_file_, error + ". Changes stay until the game closes.");
+      save_failed_ = true;
+    } else {
+      if (save_failed_) settings_error_.clear();
+      save_failed_ = false;
+      log::debug("settings saved");
+    }
+    // Do not retry a failing save every frame; the next change tries again.
+    saved_ = pending_;
+  }
+}
+
+keybind::Binding Runtime::binding(Key key) const {
+  std::lock_guard lock(mutex_);
+  return key == Key::Menu ? menu_binding_ : effects_binding_;
+}
+
+void Runtime::request_rebind(std::optional<Key> key) {
+  std::lock_guard lock(mutex_);
+  if (key && *key != Key::Menu && *key != Key::Effects) return;
+  rebinding_ = key;
+  controls_notice_.clear();
+  if (key && input_ != nullptr) input_->begin_capture();
+}
+
+std::optional<Key> Runtime::rebinding() const {
+  std::lock_guard lock(mutex_);
+  return rebinding_;
+}
+
+std::string Runtime::controls_notice() const {
+  std::lock_guard lock(mutex_);
+  return controls_notice_;
+}
+
+std::string Runtime::settings_error() const {
+  std::lock_guard lock(mutex_);
+  return settings_error_;
 }
 
 std::string Runtime::engine() const {

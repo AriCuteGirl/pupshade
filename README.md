@@ -48,6 +48,38 @@ PUPSHADE=1 %command%
 Works with Proton GE and Proton Experimental: the Steam Linux Runtime container
 reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 
+### Settings
+
+The menu saves what you change, per game, about a second after you change it:
+
+```
+~/.config/pupshade/games/<game>.exe.toml   saved by the menu (one per game)
+~/.config/pupshade/pupshade.toml           your defaults for every game (never written)
+```
+
+```toml
+[effects]
+enabled = true
+
+[clarity]
+sharpen = 0.6    # 0 to 1
+vibrance = 0.3   # -1 to 1
+
+[keys]
+menu = "Home"          # X11 key names, optionally with Ctrl+, Shift+, Alt+, Super+
+effects = "Delete"     # e.g. "Ctrl+F10"
+```
+
+Edit a file while the game runs and the change applies within a second. If a file has a
+mistake, the menu shows a pink note with the line number and keeps the values it had.
+To rebind a key in game, open **Controls** in the menu, click the key and press the new
+one (or a combo like Ctrl+F10). Esc cancels.
+
+### Environment variables
+
+Launch options override the files for that session (they are written back only once
+you change something in the menu).
+
 | Variable | Effect |
 | --- | --- |
 | `PUPSHADE=1` | Enable the layer for this process |
@@ -56,13 +88,13 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 | `PUPSHADE_LOG_FILE=/path/file.log` | Append the log to a file instead of stderr |
 | `PUPSHADE_SHARPEN=0.6` | Sharpening strength, 0 to 1 |
 | `PUPSHADE_VIBRANCE=0.3` | Vibrance, -1 (muted) to 1 (vivid) |
-| `PUPSHADE_MENU_KEY=Home` | Menu key, any X11 key name (`F10`, `Insert`, ...) |
-| `PUPSHADE_TOGGLE_KEY=Delete` | Effects on/off key |
+| `PUPSHADE_MENU_KEY=Home` | Menu key: an X11 key name (`F10`, `Insert`, ...), combos like `Ctrl+F10` |
+| `PUPSHADE_TOGGLE_KEY=Delete` | Effects on/off key, same format |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
 | `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
 | `PUPSHADE_INPUT_FILTER=0` | Don't hide input from Proton games while the menu is open |
 
-In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or Home closes it.
+In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or the menu key closes it.
 While it is open the menu takes the keyboard and mouse, so the game does not see
 them. Under Proton this works by filtering Wine's X11 input inside the game process
 (off automatically when an EasyAntiCheat or BattlEye module is loaded).
@@ -127,7 +159,9 @@ src/input.*         Keyboard and pointer via libX11, loaded at runtime
 src/input_filter.*  Hides input from Wine while the menu is open (winex11 import hooks)
 src/helper_channel.* Shared "menu open" flag for the Windows input helper
 helper/             Windows input helper DLL (MinGW, separate Meson project)
-src/config.*        Settings from the environment
+src/settings.*      Per-game TOML settings: load, atomic save, change detection
+src/keybind.*       Hotkey names and combos ("Ctrl+F10")
+src/config.*        Start-up settings: files, then environment overrides
 src/process.*       Process identity (game exe under Proton)
 src/dispatch.*      Per-instance and per-device state, keyed by dispatch handle
 src/vk_dispatch.hpp Next-layer device functions the layer calls
@@ -137,6 +171,7 @@ cross/              Meson cross file for the 32-bit build
 scripts/            User install and uninstall
 tests/              Unit test and loader smoke tests
 third_party/imgui/  Dear ImGui v1.93.1 (MIT), unmodified
+third_party/tomlplusplus/  toml++ v3.5.1 (MIT), single header, unmodified
 assets/fonts/       Inter (SIL OFL 1.1)
 ```
 
@@ -145,7 +180,7 @@ assets/fonts/       Inter (SIL OFL 1.1)
 1. **M0** Pass-through layer, 64 and 32-bit, packaging path. *(done)*
 2. **M1** One built-in effect pass, hotkey toggle. *(done)*
 3. **M2** In-game menu (Dear ImGui), mouse and keyboard. *(done)*
-4. **M3** Per-game TOML config, hot reload, errors in the menu.
+4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(in progress)*
 5. **M4** ReShade FX effects.
 6. **M5** Depth buffer access (flagged), anti-cheat guard.
 7. **M6** Design polish: themes, presets, split-screen compare.
@@ -159,5 +194,5 @@ switch it off automatically in those games.
 
 ## License
 
-PupShade is [MIT](LICENSE). Bundled: [Dear ImGui](third_party/imgui/LICENSE.txt) (MIT)
-and the [Inter](assets/fonts/OFL.txt) typeface (SIL Open Font License 1.1).
+PupShade is [MIT](LICENSE). Bundled: [Dear ImGui](third_party/imgui/LICENSE.txt) (MIT),
+[toml++](third_party/tomlplusplus/LICENSE) (MIT) and the [Inter](assets/fonts/OFL.txt) typeface (SIL Open Font License 1.1).

@@ -1,7 +1,7 @@
 # Unit tests run everywhere; the smoke tests need a Vulkan loader and a
 # driver with VK_EXT_headless_surface (Mesa lavapipe works in CI).
 unit_test = executable('unit_test', 'unit_test.cpp', core_sources,
-  include_directories: include_directories('../src'))
+  include_directories: [include_directories('../src'), core_inc])
 test('unit', unit_test)
 
 vulkan_dep = dependency('vulkan', required: false)
@@ -28,7 +28,8 @@ smoke = executable('smoke_test', 'smoke_test.cpp', dependencies: vulkan_dep,
 
 here = meson.current_build_dir()
 manifest = here / 'pupshade.test.json'
-base_env = {'PUPSHADE_LOG': 'debug'}
+# A private config dir: tests never read or write the user's real settings.
+base_env = {'PUPSHADE_LOG': 'debug', 'XDG_CONFIG_HOME': here / 'config'}
 
 test('layer active with PUPSHADE=1', smoke,
   args: [layer_name, manifest, here / 'active', 'active'],

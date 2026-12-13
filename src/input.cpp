@@ -2,9 +2,11 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cstdlib>
 
 #include "log.hpp"
+#include "settings.hpp"
 
 namespace pupshade {
 
@@ -32,7 +34,17 @@ struct X11Input::X11 {
                                         unsigned) = nullptr;
   int (*free_pixmap)(Display*, unsigned long) = nullptr;
   int (*free_cursor)(Display*, unsigned long) = nullptr;
+  KeySym (*to_keysym)(const char*) = nullptr;
+  unsigned char (*to_keycode)(Display*, KeySym) = nullptr;
+  KeySym (*keycode_to_keysym)(Display*, unsigned char, int, int) = nullptr;
+  char* (*keysym_to_string)(KeySym) = nullptr;
   unsigned long blank_cursor = 0;
+
+  /// The keycode for an X key name on this keyboard, or 0.
+  unsigned char code_of(const char* name) const {
+    const KeySym keysym = to_keysym(name);
+    return keysym != 0 ? to_keycode(display, keysym) : 0;
+  }
 
   ~X11() {
     if (display != nullptr && blank_cursor != 0) free_cursor(display, blank_cursor);
@@ -59,7 +71,8 @@ constexpr unsigned kPointerEvents = (1u << 2) | (1u << 3) | (1u << 6);  // press
 
 }  // namespace
 
-std::unique_ptr<X11Input> X11Input::open(std::string_view menu_key, std::string_view effects_key) {
+std::unique_ptr<X11Input> X11Input::open(const keybind::Binding& menu_key,
+                                         const keybind::Binding& effects_key) {
   const char* display_name = std::getenv("DISPLAY");
   if (display_name == nullptr || *display_name == '\0') {
     log::warn("no X display (DISPLAY unset, pure Wayland?): hotkeys and menu unavailable, effects stay on");
@@ -73,12 +86,12 @@ std::unique_ptr<X11Input> X11Input::open(std::string_view menu_key, std::string_
     return nullptr;
   }
   X11::Display* (*open_display)(const char*) = nullptr;
-  X11::KeySym (*to_keysym)(const char*) = nullptr;
-  unsigned char (*to_keycode)(X11::Display*, X11::KeySym) = nullptr;
   void* lib = x11->library;
   const bool loaded =
-      load_symbol(lib, "XOpenDisplay", open_display) && load_symbol(lib, "XStringToKeysym", to_keysym) &&
-      load_symbol(lib, "XKeysymToKeycode", to_keycode) &&
+      load_symbol(lib, "XOpenDisplay", open_display) && load_symbol(lib, "XStringToKeysym", x11->to_keysym) &&
+      load_symbol(lib, "XKeysymToKeycode", x11->to_keycode) &&
+      load_symbol(lib, "XkbKeycodeToKeysym", x11->keycode_to_keysym) &&
+      load_symbol(lib, "XKeysymToString", x11->keysym_to_string) &&
       load_symbol(lib, "XCloseDisplay", x11->close_display) &&
       load_symbol(lib, "XQueryKeymap", x11->query_keymap) &&
       load_symbol(lib, "XQueryPointer", x11->query_pointer) &&
@@ -102,34 +115,75 @@ std::unique_ptr<X11Input> X11Input::open(std::string_view menu_key, std::string_
     return nullptr;
   }
 
-  const std::string names[] = {std::string(menu_key),
-                               std::string(effects_key),
-                               "Up",
-                               "Down",
-                               "Left",
-                               "Right",
-                               "Return",
-                               "space",
-                               "Escape",
-                               "Tab",
-                               "Shift_L"};
-  static_assert(std::size(names) == static_cast<size_t>(Key::Count));
-  std::array<unsigned char, static_cast<size_t>(Key::Count)> keycodes{};
-  for (size_t i = 0; i < keycodes.size(); ++i) {
-    const X11::KeySym keysym = to_keysym(names[i].c_str());
-    keycodes[i] = keysym != 0 ? to_keycode(x11->display, keysym) : 0;
-    if (keycodes[i] == 0 && i <= static_cast<size_t>(Key::Effects)) {
-      log::warn("unknown key '{}': use an X11 key name such as Home, End, F10 or Scroll_Lock", names[i]);
-      return nullptr;
+  // Navigation keys; the two hotkeys are filled in by set_binding below.
+  constexpr const char* kNavigation[] = {"Up",    "Down",   "Left", "Right",  "Return",
+                                         "space", "Escape", "Tab",  "Shift_L"};
+  static_assert(std::size(kNavigation) + 2 == static_cast<size_t>(Key::Count));
+  Keycodes keycodes{};
+  for (size_t i = 0; i < std::size(kNavigation); ++i) keycodes[i + 2] = x11->code_of(kNavigation[i]);
+
+  auto input = std::unique_ptr<X11Input>(new X11Input(std::move(x11), keycodes));
+  constexpr const char* kMods[kModKeys] = {"Control_L", "Control_R", "Shift_L", "Shift_R",
+                                           "Alt_L",     "Alt_R",     "Super_L", "Super_R"};
+  for (size_t i = 0; i < kModKeys; ++i) input->mod_keycodes_[i] = input->x11_->code_of(kMods[i]);
+
+  const settings::Settings defaults;
+  const std::pair<Key, const keybind::Binding*> hotkeys[] = {{Key::Menu, &menu_key},
+                                                             {Key::Effects, &effects_key}};
+  for (const auto& [key, binding] : hotkeys) {
+    if (!input->set_binding(key, *binding)) {
+      const keybind::Binding& fallback = key == Key::Menu ? defaults.menu_key : defaults.effects_key;
+      log::warn("unknown key '{}': use an X11 key name such as Home, F10 or Scroll_Lock; using {}",
+                keybind::to_string(*binding), keybind::to_string(fallback));
+      input->set_binding(key, fallback);
     }
   }
-  log::info("press {} for the menu, {} to toggle effects", names[0], names[1]);
-  return std::unique_ptr<X11Input>(new X11Input(std::move(x11), keycodes));
+  return input;
 }
 
-X11Input::X11Input(std::unique_ptr<X11> x11,
-                   std::array<unsigned char, static_cast<size_t>(Key::Count)> keycodes)
-    : x11_(std::move(x11)), keycodes_(keycodes) {}
+X11Input::X11Input(std::unique_ptr<X11> x11, Keycodes keycodes) : x11_(std::move(x11)), keycodes_(keycodes) {}
+
+bool X11Input::set_binding(Key key, const keybind::Binding& binding) {
+  const size_t index = static_cast<size_t>(key);
+  if (index > static_cast<size_t>(Key::Effects)) return false;
+  const unsigned char code = x11_->code_of(binding.key.c_str());
+  if (code == 0) return false;
+  keycodes_[index] = code;
+  hotkey_mods_[index] = binding.mods;
+  return true;
+}
+
+uint8_t X11Input::held_mods(const Keymap& keymap) const {
+  constexpr uint8_t kBits[kModKeys] = {keybind::kCtrl, keybind::kCtrl, keybind::kShift, keybind::kShift,
+                                       keybind::kAlt,  keybind::kAlt,  keybind::kSuper, keybind::kSuper};
+  uint8_t mods = 0;
+  for (size_t i = 0; i < kModKeys; ++i) {
+    if (is_down(keymap, mod_keycodes_[i])) mods |= kBits[i];
+  }
+  return mods;
+}
+
+bool X11Input::is_mod_key(unsigned code) const {
+  return std::ranges::find(mod_keycodes_, static_cast<unsigned char>(code)) != mod_keycodes_.end();
+}
+
+void X11Input::begin_capture() { x11_->query_keymap(x11_->display, capture_keymap_.data()); }
+
+std::optional<keybind::Binding> X11Input::capture() {
+  Keymap keymap{};
+  x11_->query_keymap(x11_->display, keymap.data());
+  std::optional<keybind::Binding> result;
+  for (unsigned code = 8; code < 256 && !result; ++code) {  // X keycodes start at 8
+    if (!is_down(keymap, code) || is_down(capture_keymap_, code) || is_mod_key(code)) continue;
+    const X11::KeySym keysym = x11_->keycode_to_keysym(x11_->display, static_cast<unsigned char>(code), 0, 0);
+    const char* name = keysym != 0 ? x11_->keysym_to_string(keysym) : nullptr;
+    if (name == nullptr) continue;  // a key with no symbol in this layout
+    result = keybind::Binding{held_mods(keymap), name};
+  }
+  // Released keys may be pressed again; keys still held must not repeat.
+  capture_keymap_ = keymap;
+  return result;
+}
 
 X11Input::~X11Input() { grab(false); }
 
@@ -142,12 +196,12 @@ void X11Input::set_window(unsigned long window) {
 
 InputState X11Input::poll(bool with_pointer) {
   InputState state;
-  char keymap[32] = {};
-  x11_->query_keymap(x11_->display, keymap);
-  for (size_t i = 0; i < keycodes_.size(); ++i) {
-    const unsigned char code = keycodes_[i];
-    state.keys[i] = code != 0 && (keymap[code / 8] & (1 << (code % 8))) != 0;
-  }
+  Keymap keymap{};
+  x11_->query_keymap(x11_->display, keymap.data());
+  for (size_t i = 0; i < keycodes_.size(); ++i) state.keys[i] = is_down(keymap, keycodes_[i]);
+  // Hotkeys match only with exactly their modifiers: Ctrl+Home is not Home.
+  const uint8_t mods = held_mods(keymap);
+  for (size_t i = 0; i < hotkey_mods_.size(); ++i) state.keys[i] = state.keys[i] && mods == hotkey_mods_[i];
   if (!with_pointer || window_ == 0) {
     return state;
   }

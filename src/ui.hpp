@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "imgui.h"
@@ -57,6 +59,9 @@ struct Theme {
 /// Applies the theme to ImGui's style. Call after the context is created.
 void apply_style(const Theme& theme);
 
+/// The two keys the menu can rebind.
+enum class Hotkey : uint8_t { None, Menu, Effects };
+
 /// Everything the menu shows or edits.
 struct MenuModel {
   ImFont* regular = nullptr;
@@ -69,14 +74,19 @@ struct MenuModel {
   float fps = 0.0f;
   float default_sharpen = 0.6f;
   float default_vibrance = 0.3f;
-  std::string menu_key;
+  std::string menu_key;  // labels, e.g. "Ctrl + F10"
   std::string effects_key;
+  Hotkey listening = Hotkey::None;  // which key is waiting for a new press
+  std::string controls_notice;      // why the last rebind was refused
+  std::string settings_error;       // a problem reading or saving settings
 
   // Edited in place by the menu.
   bool effects = true;
   float sharpen = 0.6f;
   float vibrance = 0.3f;
   bool close_requested = false;
+  /// Set when a key chip is clicked: start listening for that key (None stops).
+  std::optional<Hotkey> rebind_request;
 };
 
 /// Draws the menu window for this frame.

@@ -42,9 +42,13 @@ endforeach
 # Pure logic, shared with the unit tests.
 core_sources = files(
   'src/config.cpp',
+  'src/keybind.cpp',
   'src/log.cpp',
   'src/process.cpp',
+  'src/settings.cpp',
 )
+# toml++ (MIT, vendored single header at v3.5.1) reads the settings files.
+core_inc = include_directories('third_party/tomlplusplus', is_system: true)
 
 layer_sources = core_sources + files(
   'src/dispatch.cpp',
@@ -90,7 +94,7 @@ layer = shared_library(
     # Inter (SIL OFL 1.1) is embedded with .incbin; see src/fonts.cpp.
     '-DPUPSHADE_FONT_DIR="' + meson.current_source_dir() / 'assets' / 'fonts' + '"',
   ] + imgui_args,
-  include_directories: imgui_inc,
+  include_directories: [imgui_inc, core_inc],
   link_with: imgui,
   gnu_symbol_visibility: 'hidden',
   # Games run inside the Steam Linux Runtime container, whose libstdc++ may be

@@ -11,15 +11,25 @@
   paw switch, own cursor. Home = menu, Delete = effects (owner has a 60% keyboard, no End). 6 tests pass
   under validation incl. 2 menu tests; 32-bit smoke with menu open passes; Xvfb + XTest:
   Home opens, clicking the switch turns effects off, End on, Esc closes.
-- NOT yet verified on a real GPU/game: owner to test M2 in Dying Light.
+- M2 verified in Dying Light (owner, 2026-12-13): menu, drag, Delete toggle; with the
+  dinput8 helper the game ignores mouse/keys while the menu is open and recovers on close.
+- M3 in progress: per-game TOML settings (toml++ vendored, owner approved), autosave 1 s
+  after the last change, hot reload (stat every 1 s), errors as a pink banner, Controls
+  card with click-to-rebind (combos, Esc cancels, conflict notice). Verified on Xvfb:
+  rebind to Ctrl+F9 saved; F9 alone ignored, Ctrl+F9 closes; bad file shows banner,
+  fixed file clears it. Unit tests cover parse/save/reload on 64 and 32-bit.
 
 ## Next
-- Owner: rebuild, press Home in Dying Light, try sliders, send log + screenshot.
-- M3: per-game TOML config (save slider values), hot reload, errors shown in the menu.
+- Owner: test M3 in Dying Light (rebind, restart keeps sliders, edit file live).
+- M5 idea (owner interested): anti-cheat safe mode (no helper, no input filter, no depth
+  online, badge in menu). Helper must not be used in EAC games (e.g. DBD).
 - Polish ideas: real backdrop blur behind the glass (we already copy the frame),
   open/close animation, gamepad navigation.
 
 ## Gotchas
+- i386 x87: a float literal compares with extended precision (FLT_EVAL_METHOD 2); compare
+  against a stored float in tests.
+- ImGui asserts if SetCursorPos extends a window with no item after it: add a Dummy.
 - Dying Light under gamescope gets mouse input via DirectInput from another Wine process
   (no X input reaches the game's own connection), so the X filter cannot block it.
   helper/ (dinput8.dll proxy, owner approved 2026-12-13, MinGW dep) hides DirectInput,

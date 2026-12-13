@@ -4,6 +4,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "config.hpp"
@@ -18,6 +19,8 @@ struct FrameState {
   bool menu_open = false;
   InputState input;
   float delta_seconds = 1.0f / 60.0f;
+  /// A new hotkey is being captured: keys belong to that, not to menu navigation.
+  bool capturing = false;
 };
 
 /// Process-wide state, created on the first vkCreateInstance.
@@ -39,6 +42,17 @@ class Runtime {
   /// Whether the menu can be opened at all (an X display is available).
   bool has_input() const { return input_ != nullptr; }
 
+  /// The current hotkey for Key::Menu or Key::Effects.
+  keybind::Binding binding(Key key) const;
+  /// Starts listening for a new key for `key` (Menu or Effects); nullopt stops.
+  void request_rebind(std::optional<Key> key);
+  /// Which hotkey is listening for a new key, if any.
+  std::optional<Key> rebinding() const;
+  /// Why the last rebind was refused (key already used...), or empty.
+  std::string controls_notice() const;
+  /// A problem with the settings files (bad value, cannot save), or empty.
+  std::string settings_error() const;
+
   /// Live settings, written by the menu and read when recording a frame.
   std::atomic<float> sharpen{0.0f};
   std::atomic<float> vibrance{0.0f};
@@ -58,8 +72,35 @@ class Runtime {
   bool active_ = true;
   Config config_;
 
-  mutable std::mutex mutex_;  // guards input_, detectors, timing and engine_
+  using Clock = std::chrono::steady_clock;
+
+  /// Live values as one Settings, for saving.
+  settings::Settings current_settings() const;
+  /// Applies settings read from disk to the live values and hotkeys.
+  void apply(const settings::Settings& s);
+  /// Turns presses into a new binding while rebinding_ is set.
+  void handle_capture();
+  /// Saves a second after the last change; reloads files edited outside the game.
+  void sync_settings(Clock::time_point now);
+  /// Records a settings problem for the menu and the log.
+  void report_settings_error(const settings::File& file, std::string error);
+
+  mutable std::mutex mutex_;  // guards everything below
   std::unique_ptr<X11Input> input_;
+  keybind::Binding menu_binding_;
+  keybind::Binding effects_binding_;
+  std::optional<Key> rebinding_;
+  std::string controls_notice_;
+
+  std::optional<settings::File> global_file_;  // read only
+  std::optional<settings::File> game_file_;    // read and saved
+  settings::Settings saved_;                   // what the game file holds (or would, unchanged)
+  settings::Settings pending_;                 // the newest live values seen
+  Clock::time_point changed_at_{};
+  Clock::time_point next_disk_check_{};
+  std::string settings_error_;
+  bool save_failed_ = false;  // settings_error_ is about saving
+
   PressDetector menu_press_;
   PressDetector effects_press_;
   PressDetector escape_press_;
