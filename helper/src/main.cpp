@@ -25,34 +25,72 @@ const pupshade::HelperState* state = nullptr;
 DWORD next_attempt_ms = 0;
 CRITICAL_SECTION map_lock;
 
-/// Reads this process's Linux pid from /proc/self/stat through Wine's \\?\unix
-/// path prefix. Returns 0 when not running under Wine.
-unsigned long unix_pid() {
-  HANDLE file = CreateFileW(L"\\\\?\\unix\\proc\\self\\stat", GENERIC_READ, FILE_SHARE_READ, nullptr,
-                            OPEN_EXISTING, 0, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return 0;
-  char buffer[32] = {};
+/// Reads a small file of this process's /proc/self through Wine's \\?\unix
+/// path prefix. Returns false when not running under Wine.
+bool read_proc_self(const wchar_t* name, char* buffer, DWORD size) {
+  wchar_t path[64];
+  std::swprintf(path, 64, L"\\\\?\\unix\\proc\\self\\%ls", name);
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
   DWORD read = 0;
-  const BOOL ok = ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+  const BOOL ok = ReadFile(file, buffer, size - 1, &read, nullptr);
   CloseHandle(file);
-  return ok ? std::strtoul(buffer, nullptr, 10) : 0;
+  buffer[ok ? read : 0] = 0;
+  return ok && read > 0;
+}
+
+/// This process's Linux pid; 0 if unknown.
+unsigned long unix_pid() {
+  char buffer[32];
+  return read_proc_self(L"stat", buffer, sizeof(buffer)) ? std::strtoul(buffer, nullptr, 10) : 0;
+}
+
+/// The layer's runtime dir: XDG_RUNTIME_DIR if Wine passed it through, else
+/// /run/user/<uid> (what it is on systemd desktops).
+bool runtime_dir(wchar_t* out, DWORD size) {
+  const DWORD length = GetEnvironmentVariableW(L"XDG_RUNTIME_DIR", out, size);
+  if (length > 0 && length < size && out[0] == L'/') return true;
+  char status[2048];
+  if (!read_proc_self(L"status", status, sizeof(status))) return false;
+  const char* uid = std::strstr(status, "\nUid:");
+  if (uid == nullptr) return false;
+  std::swprintf(out, size, L"/run/user/%lu", std::strtoul(uid + 5, nullptr, 10));
+  return true;
+}
+
+/// Logs `what` the first time it happens, so a retry loop stays quiet.
+void log_once(LONG* flag, const char* level, const char* what) {
+  if (InterlockedExchange(flag, 1) == 0) log_line(level, "%s", what);
 }
 
 /// Maps the layer's state page, if the layer has created it yet.
 void try_map_state() {
-  wchar_t runtime_dir[512];
-  const DWORD length = GetEnvironmentVariableW(L"XDG_RUNTIME_DIR", runtime_dir, 512);
+  static LONG no_dir = 0, no_pid = 0, no_file = 0;
+  wchar_t dir[512];
+  if (!runtime_dir(dir, 512)) {
+    log_once(&no_dir, "error", "cannot find the runtime dir (XDG_RUNTIME_DIR); cannot reach the layer");
+    return;
+  }
   const unsigned long pid = unix_pid();
-  if (length == 0 || length >= 512 || runtime_dir[0] != L'/' || pid == 0) return;
+  if (pid == 0) {
+    log_once(&no_pid, "error", "cannot read /proc/self/stat; cannot reach the layer");
+    return;
+  }
 
   wchar_t path[600];
-  std::swprintf(path, 600, L"\\\\?\\unix%ls/pupshade-%lu.state", runtime_dir, pid);
+  std::swprintf(path, 600, L"\\\\?\\unix%ls/pupshade-%lu.state", dir, pid);
   for (wchar_t* c = path + 8; *c != 0; ++c) {
     if (*c == L'/') *c = L'\\';
   }
   HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, 0, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return;  // layer not up yet (or not loaded)
+  if (file == INVALID_HANDLE_VALUE) {
+    // Normal until the layer's first frame; logged once in case it never appears.
+    if (InterlockedExchange(&no_file, 1) == 0) {
+      log_line("info", "waiting for %ls/pupshade-%lu.state (error %lu)", dir, pid, GetLastError());
+    }
+    return;
+  }
   HANDLE mapping =
       CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, sizeof(pupshade::HelperState), nullptr);
   CloseHandle(file);
