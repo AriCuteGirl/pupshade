@@ -1099,7 +1099,7 @@ void depth_card(const Theme& theme, MenuModel& model) {
   switch_row(theme, model, card, left, "Logarithmic", "##depth_log", &model.depth.logarithmic);
   ImGui::EndDisabled();
   text_colored(theme, theme.text_muted, model.regular, theme.font_small,
-               "Fog, outlines or blur in the wrong places? Add DisplayDepth and flip these until near "
+               "Fog, outlines or blur in the wrong places? Add Depth View and flip these until near "
                "things are dark and far things bright. Shaders reload when you change one.");
   ImGui::PopTextWrapPos();
 }
