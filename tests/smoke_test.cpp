@@ -65,7 +65,8 @@ std::string read_file(const std::string& path) {
 void render_frames(int frames) {
   const bool validate = has_layer("VK_LAYER_KHRONOS_validation");
   std::vector<const char*> layers;
-  std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+  std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME,
+                                         VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
   if (validate) {
     layers.push_back("VK_LAYER_KHRONOS_validation");
     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -98,7 +99,8 @@ void render_frames(int frames) {
 
   auto create_headless = reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
       vkGetInstanceProcAddr(instance, "vkCreateHeadlessSurfaceEXT"));
-  const VkHeadlessSurfaceCreateInfoEXT surface_info{.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+  const VkHeadlessSurfaceCreateInfoEXT surface_info{.sType =
+                                                        VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
   VkSurfaceKHR surface = VK_NULL_HANDLE;
   check(create_headless(instance, &surface_info, nullptr, &surface), "vkCreateHeadlessSurfaceEXT");
 
@@ -197,14 +199,13 @@ void render_frames(int frames) {
     const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     check(vkBeginCommandBuffer(cmd, &begin), "begin command buffer");
-    const VkImageMemoryBarrier to_present{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = images[index],
-        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    const VkImageMemoryBarrier to_present{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                          .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                          .image = images[index],
+                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
                          nullptr, 0, nullptr, 1, &to_present);
     check(vkEndCommandBuffer(cmd), "end command buffer");
@@ -278,14 +279,15 @@ int main(int argc, char** argv) {
       ++failures;
     }
   };
-  const bool activated = log.find(layer_name + " ") != std::string::npos &&
-                         log.find("active in") != std::string::npos;
+  const bool activated =
+      log.find(layer_name + " ") != std::string::npos && log.find("active in") != std::string::npos;
   if (expect_active) {
     expect(listed, "loader lists the layer");
     expect(activated, "layer logs activation");
     expect(log.find("app 'pupshade-smoke'") != std::string::npos, "layer sees the application name");
     expect(log.find("swapchain created 64x64") != std::string::npos, "layer sees swapchain creation");
     expect(log.find("first frame presented") != std::string::npos, "layer sees the first present");
+    expect(log.find("effect ready: ") != std::string::npos, "effect pass is built and used");
     expect(log.find("device destroyed after 3 presented frames") != std::string::npos, "layer counts frames");
     expect(log.find("[pupshade error]") == std::string::npos, "layer logs no errors");
   } else {

@@ -7,10 +7,16 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <unordered_map>
+#include <vector>
+
+#include "vk_dispatch.hpp"
 
 namespace pupshade {
+
+class Effect;
 
 /// The loader stores its dispatch table pointer as the first word of every
 /// dispatchable handle; children (physical devices, queues) share their
@@ -24,6 +30,9 @@ struct InstanceData {
   VkInstance instance = VK_NULL_HANDLE;
   PFN_vkGetInstanceProcAddr next_get_instance_proc_addr = nullptr;
   PFN_vkDestroyInstance destroy_instance = nullptr;
+  PFN_vkGetPhysicalDeviceMemoryProperties get_memory_properties = nullptr;
+  PFN_vkGetPhysicalDeviceQueueFamilyProperties get_queue_family_properties = nullptr;
+  PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get_surface_capabilities = nullptr;
 };
 
 struct SwapchainData {
@@ -31,21 +40,39 @@ struct SwapchainData {
   VkFormat format = VK_FORMAT_UNDEFINED;
   uint32_t min_image_count = 0;
   VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+  /// False when the surface cannot give us the image usages the effect needs.
+  bool effect_capable = false;
+  /// Set after a failed effect setup, so we do not retry every frame.
+  bool effect_failed = false;
+  /// Built lazily on the first present, once we know the presenting queue.
+  std::unique_ptr<Effect> effect;
+
+  SwapchainData();
+  SwapchainData(SwapchainData&&) noexcept;
+  SwapchainData& operator=(SwapchainData&&) noexcept;
+  ~SwapchainData();
 };
 
 struct DeviceData {
   VkDevice device = VK_NULL_HANDLE;
   VkPhysicalDevice physical_device = VK_NULL_HANDLE;
+  InstanceData* instance = nullptr;
   PFN_vkGetDeviceProcAddr next_get_device_proc_addr = nullptr;
-  PFN_vkDestroyDevice destroy_device = nullptr;
-  // Null when the game did not enable VK_KHR_swapchain on this device.
-  PFN_vkCreateSwapchainKHR create_swapchain = nullptr;
-  PFN_vkDestroySwapchainKHR destroy_swapchain = nullptr;
-  PFN_vkQueuePresentKHR queue_present = nullptr;
+  /// Gives objects the layer creates itself (command buffers) a loader dispatch pointer.
+  PFN_vkSetDeviceLoaderData set_loader_data = nullptr;
+  DeviceDispatch vk;
+  VkPhysicalDeviceMemoryProperties memory_properties{};
+  std::vector<VkQueueFamilyProperties> queue_families;
+
+  std::mutex queue_mutex;
+  std::unordered_map<VkQueue, uint32_t> queue_family_of;
 
   std::mutex swapchain_mutex;
   std::unordered_map<VkSwapchainKHR, SwapchainData> swapchains;
   std::atomic<uint64_t> frames_presented{0};
+
+  void remember_queue(VkQueue queue, uint32_t family);
+  std::optional<uint32_t> family_of(VkQueue queue);
 };
 
 /// Thread-safe map from dispatch key to per-object layer state.

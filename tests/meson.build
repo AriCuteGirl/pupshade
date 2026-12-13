@@ -1,8 +1,8 @@
 # Unit tests run everywhere; the smoke tests need a Vulkan loader and a
 # driver with VK_EXT_headless_surface (Mesa lavapipe works in CI).
-log_test = executable('log_test', 'log_test.cpp', '../src/log.cpp',
+unit_test = executable('unit_test', 'unit_test.cpp', core_sources,
   include_directories: include_directories('../src'))
-test('log levels', log_test)
+test('unit', unit_test)
 
 vulkan_dep = dependency('vulkan', required: false)
 if not vulkan_dep.found() or meson.is_cross_build()

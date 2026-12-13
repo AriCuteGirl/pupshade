@@ -19,6 +19,7 @@ need() {
 need meson "meson (1.0 or newer)"
 need ninja "ninja"
 need g++ "g++ (GCC 13 or newer)"
+need glslangValidator "glslang (Arch: glslang, Debian/Ubuntu: glslang-tools, Fedora: glslang)"
 
 build_arch() {
   local dir=$1

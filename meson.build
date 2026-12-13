@@ -24,11 +24,35 @@ layer_arch = host_machine.cpu_family() == 'x86' ? 'i386' : host_machine.cpu_fami
 layer_name = 'VK_LAYER_PUPSHADE_pupshade_' + layer_arch
 layer_install_dir = get_option('prefix') / get_option('libdir') / 'pupshade'
 
-layer_sources = files(
-  'src/dispatch.cpp',
-  'src/layer.cpp',
+# Shaders are compiled to SPIR-V at build time and embedded as C arrays.
+glslang = find_program('glslangValidator', required: true)
+shader_headers = []
+foreach shader : [
+  ['src/shaders/fullscreen.vert', 'fullscreen_vert.h', 'kFullscreenVert'],
+  ['src/shaders/clarity.frag', 'clarity_frag.h', 'kClarityFrag'],
+]
+  shader_headers += custom_target(
+    shader[1],
+    input: shader[0],
+    output: shader[1],
+    command: [glslang, '-V', '--target-env', 'vulkan1.0', '--vn', shader[2], '-o', '@OUTPUT@', '@INPUT@'],
+  )
+endforeach
+
+# Pure logic, shared with the unit tests.
+core_sources = files(
+  'src/config.cpp',
   'src/log.cpp',
+  'src/process.cpp',
 )
+
+layer_sources = core_sources + files(
+  'src/dispatch.cpp',
+  'src/effect.cpp',
+  'src/hotkey.cpp',
+  'src/layer.cpp',
+  'src/runtime.cpp',
+) + shader_headers
 
 exports_map = files('layer/exports.map')  # tracked so edits relink
 
@@ -43,6 +67,7 @@ layer = shared_library(
   # Games run inside the Steam Linux Runtime container, whose libstdc++ may be
   # older or newer than ours. Linking the C++ runtime statically (and keeping
   # its symbols private) removes that mismatch.
+  dependencies: cpp.find_library('dl', required: false),
   link_args: [
     '-Wl,-z,defs',
     '-static-libstdc++',

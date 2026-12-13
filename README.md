@@ -4,15 +4,16 @@ Post-processing, overlays and an in-game menu for Linux games, as a Vulkan layer
 Works with native Vulkan games and with DirectX 9 to 12 games running under Proton
 (through DXVK and VKD3D-Proton).
 
-> **Status: M0, pass-through.** The layer loads into games and logs what it sees
-> (swapchains, presents). It does not change the image yet. Effects arrive in M1,
-> the menu in M2. See [Roadmap](#roadmap).
+> **Status: M1, first effect.** One built-in effect, *Clarity* (contrast-adaptive
+> sharpening plus vibrance), toggled with the **Home** key. The in-game menu arrives
+> in M2. See [Roadmap](#roadmap).
 
 ## Requirements
 
 - Linux x86_64 with a Vulkan driver (Mesa RADV/ANV or NVIDIA)
 - Meson 1.0+, Ninja, GCC 13+ (C++20 `<format>`)
 - Vulkan headers: `vulkan-headers` (Arch), `libvulkan-dev` (Debian/Ubuntu), `vulkan-headers` (Fedora)
+- Shader compiler: `glslang` (Arch, Fedora), `glslang-tools` (Debian/Ubuntu)
 - For 32-bit games: a 32-bit toolchain: `lib32-gcc-libs` (Arch), `g++-multilib` (Debian/Ubuntu),
   `glibc-devel.i686 libstdc++-devel.i686` (Fedora)
 
@@ -51,12 +52,22 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 | `DISABLE_PUPSHADE=1` | Force it off, even if `PUPSHADE=1` is set |
 | `PUPSHADE_LOG=error\|warn\|info\|debug` | Log level (default `info`) |
 | `PUPSHADE_LOG_FILE=/path/file.log` | Append the log to a file instead of stderr |
+| `PUPSHADE_SHARPEN=0.6` | Sharpening strength, 0 to 1 |
+| `PUPSHADE_VIBRANCE=0.3` | Vibrance, -1 (muted) to 1 (vivid) |
+| `PUPSHADE_TOGGLE_KEY=Home` | Toggle key, any X11 key name (`F10`, `Scroll_Lock`, ...) |
+| `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
+
+The toggle key is read from the game's X server (XWayland or gamescope). With a
+pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there is no toggle yet and effects
+stay on. PupShade stays out of helper processes such as gamescope itself and
+Wine's `xalia.exe`.
 
 To check it loaded, launch with `PUPSHADE=1 PUPSHADE_LOG_FILE=/tmp/pupshade.log %command%`
 and look for a line like:
 
 ```
 [pupshade info] VK_LAYER_PUPSHADE_pupshade_x86_64 0.0.1 active in 'Game.exe' (app 'Game.exe', engine 'DXVK')
+[pupshade info] effect ready: 3 images, 1920x1080
 ```
 
 Nothing in the log? Run with `VK_LOADER_DEBUG=layer` too and search Steam's output for `PUPSHADE`.
@@ -74,7 +85,8 @@ meson compile -C build/i386
 ```
 
 The smoke tests load the freshly built layer through the real Vulkan loader, present
-frames to a headless swapchain (Mesa lavapipe is enough, no GPU needed), and run
+frames to a headless swapchain through the effect pass (Mesa lavapipe is enough,
+no GPU needed), and run
 under Khronos validation when it is installed. They also check that the layer stays
 dormant without `PUPSHADE=1` and that `DISABLE_PUPSHADE=1` wins.
 
@@ -82,7 +94,14 @@ dormant without `PUPSHADE=1` and that `DISABLE_PUPSHADE=1` wins.
 
 ```
 src/layer.cpp       Loader entry point and Vulkan hooks
+src/effect.*        The post-processing pass, pre-recorded per swapchain image
+src/shaders/        GLSL sources, compiled to SPIR-V at build time
+src/runtime.*       Process-wide state: config, helper-process check, toggle
+src/hotkey.*        Toggle key via libX11, loaded at runtime
+src/config.*        Settings from the environment
+src/process.*       Process identity (game exe under Proton)
 src/dispatch.*      Per-instance and per-device state, keyed by dispatch handle
+src/vk_dispatch.hpp Next-layer device functions the layer calls
 src/log.*           Logging (PUPSHADE_LOG, PUPSHADE_LOG_FILE)
 layer/              Manifest template and exported-symbol list
 cross/              Meson cross file for the 32-bit build
@@ -93,7 +112,7 @@ tests/              Unit test and loader smoke tests
 ## Roadmap
 
 1. **M0** Pass-through layer, 64 and 32-bit, packaging path. *(done)*
-2. **M1** One built-in effect pass, hotkey toggle.
+2. **M1** One built-in effect pass, hotkey toggle. *(done)*
 3. **M2** In-game menu (Dear ImGui), mouse and keyboard.
 4. **M3** Per-game TOML config, hot reload, errors in the menu.
 5. **M4** ReShade FX effects.
@@ -108,7 +127,7 @@ switch it off automatically in those games.
 
 ## Screenshots
 
-None yet: M0 does not change the image.
+Coming with the M2 menu.
 
 ## License
 

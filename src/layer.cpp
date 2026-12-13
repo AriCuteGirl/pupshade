@@ -1,31 +1,35 @@
 // PupShade Vulkan layer entry points.
 //
-// M0 is a pass-through: every call goes straight to the next layer or the
-// driver. It records instances, devices and swapchains so later milestones can
-// add effect passes at vkQueuePresentKHR without changing this plumbing.
+// Every call goes to the next layer or the driver. On vkQueuePresentKHR the
+// layer submits its effect pass for the presented images first and makes the
+// present wait for it. In helper processes (gamescope, Wine helpers) or with
+// effects toggled off, presents pass straight through.
 
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
-#include <cerrno>  // program_invocation_short_name (GNU)
 #include <memory>
 #include <string_view>
+#include <vector>
 
 #include "dispatch.hpp"
+#include "effect.hpp"
 #include "log.hpp"
+#include "runtime.hpp"
 
 #define PUPSHADE_EXPORT extern "C" __attribute__((visibility("default")))
 
 namespace pupshade {
 namespace {
 
-/// Finds the loader's link info in a create-info pNext chain. It carries the
-/// next layer's proc-addr functions.
-template <typename LinkInfo>
-LinkInfo* find_link_info(const void* chain, VkStructureType type) {
-  for (auto* info = static_cast<LinkInfo*>(const_cast<void*>(chain)); info != nullptr;
-       info = static_cast<LinkInfo*>(const_cast<void*>(info->pNext))) {
-    if (info->sType == type && info->function == VK_LAYER_LINK_INFO) {
+/// Finds a loader entry in a create-info pNext chain: the link info (next
+/// layer's proc-addr functions) or the loader-data callback.
+template <typename LoaderInfo>
+LoaderInfo* find_loader_info(const void* chain, VkStructureType type,
+                             VkLayerFunction function = VK_LAYER_LINK_INFO) {
+  for (auto* info = static_cast<LoaderInfo*>(const_cast<void*>(chain)); info != nullptr;
+       info = static_cast<LoaderInfo*>(const_cast<void*>(info->pNext))) {
+    if (info->sType == type && info->function == function) {
       return info;
     }
   }
@@ -37,23 +41,18 @@ Fn load(Getter getter, Handle handle, const char* name) {
   return reinterpret_cast<Fn>(getter(handle, name));
 }
 
-std::string_view process_name() {
-  // Under Proton this is the game's .exe name; for native games, the binary.
-  return program_invocation_short_name != nullptr ? program_invocation_short_name : "?";
-}
-
 VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* create_info,
-                                              const VkAllocationCallbacks* allocator,
-                                              VkInstance* instance) {
-  auto* link = find_link_info<VkLayerInstanceCreateInfo>(create_info->pNext,
-                                                         VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO);
+                                              const VkAllocationCallbacks* allocator, VkInstance* instance) {
+  auto* link = find_loader_info<VkLayerInstanceCreateInfo>(create_info->pNext,
+                                                           VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO);
   if (link == nullptr || link->u.pLayerInfo == nullptr) {
     log::error("vkCreateInstance: loader link info missing; is the loader older than interface v2?");
     return VK_ERROR_INITIALIZATION_FAILED;
   }
 
   const PFN_vkGetInstanceProcAddr next_gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
-  auto next_create = load<PFN_vkCreateInstance>(next_gipa, static_cast<VkInstance>(nullptr), "vkCreateInstance");
+  auto next_create =
+      load<PFN_vkCreateInstance>(next_gipa, static_cast<VkInstance>(nullptr), "vkCreateInstance");
   if (next_create == nullptr) {
     log::error("vkCreateInstance: next layer does not provide vkCreateInstance");
     return VK_ERROR_INITIALIZATION_FAILED;
@@ -70,13 +69,23 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* create
   data->instance = *instance;
   data->next_get_instance_proc_addr = next_gipa;
   data->destroy_instance = load<PFN_vkDestroyInstance>(next_gipa, *instance, "vkDestroyInstance");
+  data->get_memory_properties = load<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      next_gipa, *instance, "vkGetPhysicalDeviceMemoryProperties");
+  data->get_queue_family_properties = load<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+      next_gipa, *instance, "vkGetPhysicalDeviceQueueFamilyProperties");
+  // Null unless the game enabled VK_KHR_surface on this instance.
+  data->get_surface_capabilities = load<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
+      next_gipa, *instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
   instances().add(dispatch_key(*instance), std::move(data));
 
+  Runtime& runtime = Runtime::get();
   const VkApplicationInfo* app = create_info->pApplicationInfo;
   const char* app_name = app != nullptr && app->pApplicationName != nullptr ? app->pApplicationName : "?";
   const char* engine = app != nullptr && app->pEngineName != nullptr ? app->pEngineName : "?";
-  log::info("{} {} active in '{}' (app '{}', engine '{}')", PUPSHADE_LAYER_NAME, PUPSHADE_VERSION,
-            process_name(), app_name, engine);
+  if (runtime.active()) {
+    log::info("{} {} active in '{}' (app '{}', engine '{}')", PUPSHADE_LAYER_NAME, PUPSHADE_VERSION,
+              process::label(runtime.identity()), app_name, engine);
+  }
   return VK_SUCCESS;
 }
 
@@ -97,13 +106,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
                                             const VkDeviceCreateInfo* create_info,
                                             const VkAllocationCallbacks* allocator, VkDevice* device) {
   InstanceData* instance = instances().find(dispatch_key(physical_device));
-  auto* link = find_link_info<VkLayerDeviceCreateInfo>(create_info->pNext,
-                                                       VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO);
+  auto* link = find_loader_info<VkLayerDeviceCreateInfo>(create_info->pNext,
+                                                         VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO);
   if (instance == nullptr || link == nullptr || link->u.pLayerInfo == nullptr) {
-    log::error("vkCreateDevice: {}", instance == nullptr ? "unknown physical device" : "loader link info missing");
+    log::error("vkCreateDevice: {}",
+               instance == nullptr ? "unknown physical device" : "loader link info missing");
     return VK_ERROR_INITIALIZATION_FAILED;
   }
 
+  auto* loader_data = find_loader_info<VkLayerDeviceCreateInfo>(
+      create_info->pNext, VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, VK_LOADER_DATA_CALLBACK);
   const PFN_vkGetInstanceProcAddr next_gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
   const PFN_vkGetDeviceProcAddr next_gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
   auto next_create = load<PFN_vkCreateDevice>(next_gipa, instance->instance, "vkCreateDevice");
@@ -121,12 +133,19 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
   auto data = std::make_unique<DeviceData>();
   data->device = *device;
   data->physical_device = physical_device;
+  data->instance = instance;
   data->next_get_device_proc_addr = next_gdpa;
-  data->destroy_device = load<PFN_vkDestroyDevice>(next_gdpa, *device, "vkDestroyDevice");
-  data->create_swapchain = load<PFN_vkCreateSwapchainKHR>(next_gdpa, *device, "vkCreateSwapchainKHR");
-  data->destroy_swapchain = load<PFN_vkDestroySwapchainKHR>(next_gdpa, *device, "vkDestroySwapchainKHR");
-  data->queue_present = load<PFN_vkQueuePresentKHR>(next_gdpa, *device, "vkQueuePresentKHR");
-  const bool has_swapchain = data->queue_present != nullptr;
+  data->set_loader_data = loader_data != nullptr ? loader_data->u.pfnSetDeviceLoaderData : nullptr;
+  data->vk.load(next_gdpa, *device);
+  instance->get_memory_properties(physical_device, &data->memory_properties);
+  uint32_t family_count = 0;
+  instance->get_queue_family_properties(physical_device, &family_count, nullptr);
+  data->queue_families.resize(family_count);
+  instance->get_queue_family_properties(physical_device, &family_count, data->queue_families.data());
+  const bool has_swapchain = data->vk.QueuePresentKHR != nullptr;
+  if (data->set_loader_data == nullptr) {
+    log::warn("loader did not provide vkSetDeviceLoaderData; effects disabled on this device");
+  }
   devices().add(dispatch_key(*device), std::move(data));
 
   log::debug("device created (swapchain {})", has_swapchain ? "enabled" : "not enabled");
@@ -142,71 +161,194 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
     log::error("vkDestroyDevice: unknown device");
     return;
   }
-  data->destroy_device(device, allocator);
+  // Games should destroy swapchains first; release any effects they left behind.
+  if (!data->swapchains.empty()) {
+    data->vk.DeviceWaitIdle(device);
+    data->swapchains.clear();
+  }
+  data->vk.DestroyDevice(device, allocator);
   log::debug("device destroyed after {} presented frames", data->frames_presented.load());
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* create_info,
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue* queue) {
+  DeviceData* data = devices().find(dispatch_key(device));
+  if (data == nullptr) {
+    log::error("vkGetDeviceQueue: unknown device");
+    return;
+  }
+  data->vk.GetDeviceQueue(device, family, index, queue);
+  if (*queue != VK_NULL_HANDLE) data->remember_queue(*queue, family);
+}
+
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* info, VkQueue* queue) {
+  DeviceData* data = devices().find(dispatch_key(device));
+  if (data == nullptr || data->vk.GetDeviceQueue2 == nullptr) {
+    log::error("vkGetDeviceQueue2: unknown device");
+    return;
+  }
+  data->vk.GetDeviceQueue2(device, info, queue);
+  if (*queue != VK_NULL_HANDLE) data->remember_queue(*queue, info->queueFamilyIndex);
+}
+
+/// Usages the effect needs on swapchain images: copy out, then draw back in.
+constexpr VkImageUsageFlags kEffectUsage =
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+bool surface_supports_effect(const DeviceData& data, VkSurfaceKHR surface) {
+  if (data.instance->get_surface_capabilities == nullptr) return false;
+  VkSurfaceCapabilitiesKHR caps{};
+  if (data.instance->get_surface_capabilities(data.physical_device, surface, &caps) != VK_SUCCESS)
+    return false;
+  return (caps.supportedUsageFlags & kEffectUsage) == kEffectUsage;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,
+                                                  const VkSwapchainCreateInfoKHR* create_info,
                                                   const VkAllocationCallbacks* allocator,
                                                   VkSwapchainKHR* swapchain) {
   DeviceData* data = devices().find(dispatch_key(device));
-  if (data == nullptr || data->create_swapchain == nullptr) {
+  if (data == nullptr || data->vk.CreateSwapchainKHR == nullptr) {
     log::error("vkCreateSwapchainKHR: unknown device or swapchain not enabled");
     return VK_ERROR_INITIALIZATION_FAILED;
   }
 
-  const VkResult result = data->create_swapchain(device, create_info, allocator, swapchain);
+  VkSwapchainCreateInfoKHR info = *create_info;
+  const bool capable = Runtime::get().active() && data->set_loader_data != nullptr &&
+                       surface_supports_effect(*data, create_info->surface);
+  if (capable) {
+    info.imageUsage |= kEffectUsage;
+  }
+
+  const VkResult result = data->vk.CreateSwapchainKHR(device, &info, allocator, swapchain);
   if (result != VK_SUCCESS) {
     log::warn("vkCreateSwapchainKHR failed: VkResult {}", static_cast<int>(result));
     return result;
   }
 
-  const SwapchainData info{
-      .extent = create_info->imageExtent,
-      .format = create_info->imageFormat,
-      .min_image_count = create_info->minImageCount,
-      .present_mode = create_info->presentMode,
-  };
+  SwapchainData swapchain_data;
+  swapchain_data.extent = info.imageExtent;
+  swapchain_data.format = info.imageFormat;
+  swapchain_data.min_image_count = info.minImageCount;
+  swapchain_data.present_mode = info.presentMode;
+  swapchain_data.effect_capable = capable;
   {
     std::lock_guard lock(data->swapchain_mutex);
-    data->swapchains[*swapchain] = info;
+    data->swapchains[*swapchain] = std::move(swapchain_data);
   }
-  log::info("swapchain {} {}x{}, format {}, {}+ images, present mode {}",
-            create_info->oldSwapchain != VK_NULL_HANDLE ? "recreated" : "created", info.extent.width,
-            info.extent.height, static_cast<int>(info.format), info.min_image_count,
-            static_cast<int>(info.present_mode));
+  log::info("swapchain {} {}x{}, format {}, {}+ images, present mode {}{}",
+            create_info->oldSwapchain != VK_NULL_HANDLE ? "recreated" : "created", info.imageExtent.width,
+            info.imageExtent.height, static_cast<int>(info.imageFormat), info.minImageCount,
+            static_cast<int>(info.presentMode),
+            capable || !Runtime::get().active() ? "" : " (surface does not allow effects)");
   return VK_SUCCESS;
 }
 
 VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                const VkAllocationCallbacks* allocator) {
   DeviceData* data = devices().find(dispatch_key(device));
-  if (data == nullptr || data->destroy_swapchain == nullptr) {
+  if (data == nullptr || data->vk.DestroySwapchainKHR == nullptr) {
     log::error("vkDestroySwapchainKHR: unknown device or swapchain not enabled");
     return;
   }
+  SwapchainData removed;
   {
     std::lock_guard lock(data->swapchain_mutex);
-    data->swapchains.erase(swapchain);
+    auto node = data->swapchains.extract(swapchain);
+    if (!node.empty()) removed = std::move(node.mapped());
   }
-  data->destroy_swapchain(device, swapchain, allocator);
+  if (removed.effect != nullptr) {
+    // Our last submissions may still read the swapchain images.
+    data->vk.DeviceWaitIdle(device);
+    removed.effect.reset();
+  }
+  data->vk.DestroySwapchainKHR(device, swapchain, allocator);
+}
+
+/// Returns the effect for this swapchain, building it on first use. Null when
+/// the swapchain cannot take effects. Caller holds swapchain_mutex.
+Effect* effect_for(DeviceData& data, VkSwapchainKHR swapchain, uint32_t queue_family) {
+  auto it = data.swapchains.find(swapchain);
+  if (it == data.swapchains.end()) return nullptr;
+  SwapchainData& sc = it->second;
+  if (!sc.effect_capable || sc.effect_failed) return nullptr;
+  if (sc.effect != nullptr) {
+    // Pre-recorded command buffers belong to one queue family.
+    return sc.effect->queue_family() == queue_family ? sc.effect.get() : nullptr;
+  }
+  if ((data.queue_families.at(queue_family).queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) {
+    log::warn("game presents from a queue without graphics support; effects off for this swapchain");
+    sc.effect_failed = true;
+    return nullptr;
+  }
+  const Config& config = Runtime::get().config();
+  sc.effect = Effect::create(data, swapchain, sc, queue_family, {config.sharpen, config.vibrance});
+  sc.effect_failed = sc.effect == nullptr;
+  return sc.effect.get();
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
   DeviceData* data = devices().find(dispatch_key(queue));
-  if (data == nullptr || data->queue_present == nullptr) {
+  if (data == nullptr || data->vk.QueuePresentKHR == nullptr) {
     log::error("vkQueuePresentKHR: unknown queue");
     return VK_ERROR_DEVICE_LOST;
   }
 
-  // M1 inserts the effect passes here, before handing the frame on.
   const uint64_t frame = ++data->frames_presented;
   if (frame == 1) {
     log::info("first frame presented");
   } else if (frame % 1000 == 0) {
     log::debug("{} frames presented", frame);
   }
-  return data->queue_present(queue, present_info);
+
+  Runtime& runtime = Runtime::get();
+  const std::optional<uint32_t> family = data->family_of(queue);
+  if (!runtime.active() || !family || !runtime.effects_enabled()) {
+    return data->vk.QueuePresentKHR(queue, present_info);
+  }
+
+  const uint32_t count = present_info->swapchainCount;
+  std::vector<VkCommandBuffer> commands;
+  std::vector<VkSemaphore> done;
+  commands.reserve(count);
+  done.reserve(count);
+  {
+    std::lock_guard lock(data->swapchain_mutex);
+    for (uint32_t i = 0; i < count; ++i) {
+      Effect* effect = effect_for(*data, present_info->pSwapchains[i], *family);
+      if (effect == nullptr) {
+        // All or nothing keeps one submit per present; mixed presents are rare.
+        return data->vk.QueuePresentKHR(queue, present_info);
+      }
+      commands.push_back(effect->command_buffer(present_info->pImageIndices[i]));
+      done.push_back(effect->done_semaphore(present_info->pImageIndices[i]));
+    }
+  }
+
+  // Run after the game's rendering (its present semaphores), then present
+  // once the effect has finished.
+  const std::vector<VkPipelineStageFlags> wait_stages(present_info->waitSemaphoreCount,
+                                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  const VkSubmitInfo submit{
+      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+      .pNext = nullptr,
+      .waitSemaphoreCount = present_info->waitSemaphoreCount,
+      .pWaitSemaphores = present_info->pWaitSemaphores,
+      .pWaitDstStageMask = wait_stages.data(),
+      .commandBufferCount = count,
+      .pCommandBuffers = commands.data(),
+      .signalSemaphoreCount = count,
+      .pSignalSemaphores = done.data(),
+  };
+  const VkResult submitted = data->vk.QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
+  if (submitted != VK_SUCCESS) {
+    log::error("effect submit failed (VkResult {})", static_cast<int>(submitted));
+    return submitted;
+  }
+
+  VkPresentInfoKHR present = *present_info;
+  present.waitSemaphoreCount = count;
+  present.pWaitSemaphores = done.data();
+  return data->vk.QueuePresentKHR(queue, &present);
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char* name);
@@ -218,6 +360,8 @@ PFN_vkVoidFunction device_hook(std::string_view name) {
   if (name == "vkCreateSwapchainKHR") return reinterpret_cast<PFN_vkVoidFunction>(&CreateSwapchainKHR);
   if (name == "vkDestroySwapchainKHR") return reinterpret_cast<PFN_vkVoidFunction>(&DestroySwapchainKHR);
   if (name == "vkQueuePresentKHR") return reinterpret_cast<PFN_vkVoidFunction>(&QueuePresentKHR);
+  if (name == "vkGetDeviceQueue") return reinterpret_cast<PFN_vkVoidFunction>(&GetDeviceQueue);
+  if (name == "vkGetDeviceQueue2") return reinterpret_cast<PFN_vkVoidFunction>(&GetDeviceQueue2);
   return nullptr;
 }
 

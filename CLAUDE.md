@@ -21,6 +21,7 @@ Better-than-ReShade goals: Linux-first, Proton-aware, polished UI, creator-frien
 - 32-bit: `meson setup build/i386 --cross-file cross/i386-linux.ini --libdir lib32`
 - Install for user: `./scripts/install-user.sh`
 - Tests need a Vulkan loader + lavapipe (`mesa-vulkan-drivers`); validation used if installed.
+- Build needs `glslangValidator` (shaders are compiled to SPIR-V headers at build time).
 
 ## Plan
 Architecture plan doc: https://claude.ai/artifact/VqCCdKPADbBXk6jP8MVNfH

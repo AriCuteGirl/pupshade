@@ -16,7 +16,7 @@ jobs:
       - name: Install toolchain, Vulkan headers and lavapipe
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq meson ninja-build g++-multilib \
+          sudo apt-get install -y -qq meson ninja-build g++-multilib glslang-tools \
             libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
       - name: Build and test (x86_64, with validation)
         run: |

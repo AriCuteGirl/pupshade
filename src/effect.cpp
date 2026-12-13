@@ -1,0 +1,532 @@
+#include "effect.hpp"
+
+#include <cstdint>
+
+#include "dispatch.hpp"
+#include "log.hpp"
+// SPIR-V generated at build time from src/shaders by glslangValidator.
+#include "clarity_frag.h"
+#include "fullscreen_vert.h"
+
+namespace pupshade {
+namespace {
+
+bool succeeded(VkResult result, const char* what) {
+  if (result != VK_SUCCESS) {
+    log::error("effect setup: {} failed (VkResult {})", what, static_cast<int>(result));
+    return false;
+  }
+  return true;
+}
+
+/// Picks device-local memory when available, else any type the image allows.
+std::optional<uint32_t> find_memory_type(const VkPhysicalDeviceMemoryProperties& props, uint32_t allowed) {
+  std::optional<uint32_t> fallback;
+  for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+    if ((allowed & (1u << i)) == 0) continue;
+    if (props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) return i;
+    if (!fallback) fallback = i;
+  }
+  return fallback;
+}
+
+VkImageMemoryBarrier image_barrier(VkImage image, VkImageLayout from, VkImageLayout to,
+                                   VkAccessFlags src_access, VkAccessFlags dst_access) {
+  return VkImageMemoryBarrier{
+      .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+      .pNext = nullptr,
+      .srcAccessMask = src_access,
+      .dstAccessMask = dst_access,
+      .oldLayout = from,
+      .newLayout = to,
+      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+      .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+      .image = image,
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+  };
+}
+
+}  // namespace
+
+std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapchain,
+                                       const SwapchainData& info, uint32_t queue_family,
+                                       const EffectParams& params) {
+  std::unique_ptr<Effect> effect(new Effect(device));
+  effect->queue_family_ = queue_family;
+  const DeviceDispatch& vk = device.vk;
+
+  uint32_t image_count = 0;
+  if (!succeeded(vk.GetSwapchainImagesKHR(device.device, swapchain, &image_count, nullptr),
+                 "get swapchain images")) {
+    return nullptr;
+  }
+  std::vector<VkImage> images(image_count);
+  if (!succeeded(vk.GetSwapchainImagesKHR(device.device, swapchain, &image_count, images.data()),
+                 "get swapchain images")) {
+    return nullptr;
+  }
+
+  effect->frames_.resize(image_count);
+  for (uint32_t i = 0; i < image_count; ++i) {
+    effect->frames_[i].swapchain_image = images[i];
+  }
+  if (!effect->create_shared(info.format, info.extent)) {
+    return nullptr;
+  }
+  for (Frame& frame : effect->frames_) {
+    if (!effect->create_frame(frame, info.format, info.extent) ||
+        !effect->record(frame, info.extent, params)) {
+      return nullptr;
+    }
+  }
+  log::info("effect ready: {} images, {}x{}", image_count, info.extent.width, info.extent.height);
+  return effect;
+}
+
+bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
+  const DeviceDispatch& vk = device_.vk;
+  const VkDevice dev = device_.device;
+
+  // The render pass leaves the image ready to present.
+  const VkAttachmentDescription attachment{
+      .flags = 0,
+      .format = format,
+      .samples = VK_SAMPLE_COUNT_1_BIT,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+      .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+      .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+  };
+  const VkAttachmentReference color_ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  const VkSubpassDescription subpass{
+      .flags = 0,
+      .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+      .inputAttachmentCount = 0,
+      .pInputAttachments = nullptr,
+      .colorAttachmentCount = 1,
+      .pColorAttachments = &color_ref,
+      .pResolveAttachments = nullptr,
+      .pDepthStencilAttachment = nullptr,
+      .preserveAttachmentCount = 0,
+      .pPreserveAttachments = nullptr,
+  };
+  const VkRenderPassCreateInfo render_pass_info{
+      .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .attachmentCount = 1,
+      .pAttachments = &attachment,
+      .subpassCount = 1,
+      .pSubpasses = &subpass,
+      .dependencyCount = 0,
+      .pDependencies = nullptr,
+  };
+  if (!succeeded(vk.CreateRenderPass(dev, &render_pass_info, nullptr, &render_pass_), "create render pass")) {
+    return false;
+  }
+
+  const VkSamplerCreateInfo sampler_info{
+      .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .magFilter = VK_FILTER_NEAREST,
+      .minFilter = VK_FILTER_NEAREST,
+      .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      .mipLodBias = 0.0f,
+      .anisotropyEnable = VK_FALSE,
+      .maxAnisotropy = 1.0f,
+      .compareEnable = VK_FALSE,
+      .compareOp = VK_COMPARE_OP_NEVER,
+      .minLod = 0.0f,
+      .maxLod = 0.0f,
+      .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+      .unnormalizedCoordinates = VK_FALSE,
+  };
+  if (!succeeded(vk.CreateSampler(dev, &sampler_info, nullptr, &sampler_), "create sampler")) {
+    return false;
+  }
+
+  const VkDescriptorSetLayoutBinding binding{
+      .binding = 0,
+      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+      .descriptorCount = 1,
+      .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+      .pImmutableSamplers = &sampler_,
+  };
+  const VkDescriptorSetLayoutCreateInfo set_layout_info{
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .bindingCount = 1,
+      .pBindings = &binding,
+  };
+  if (!succeeded(vk.CreateDescriptorSetLayout(dev, &set_layout_info, nullptr, &set_layout_),
+                 "create descriptor set layout")) {
+    return false;
+  }
+
+  const auto frame_count = static_cast<uint32_t>(frames_.size());
+  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, frame_count};
+  const VkDescriptorPoolCreateInfo pool_info{
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .maxSets = frame_count,
+      .poolSizeCount = 1,
+      .pPoolSizes = &pool_size,
+  };
+  if (!succeeded(vk.CreateDescriptorPool(dev, &pool_info, nullptr, &descriptor_pool_),
+                 "create descriptor pool")) {
+    return false;
+  }
+
+  const VkPushConstantRange push_range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(EffectParams)};
+  const VkPipelineLayoutCreateInfo pipeline_layout_info{
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .setLayoutCount = 1,
+      .pSetLayouts = &set_layout_,
+      .pushConstantRangeCount = 1,
+      .pPushConstantRanges = &push_range,
+  };
+  if (!succeeded(vk.CreatePipelineLayout(dev, &pipeline_layout_info, nullptr, &pipeline_layout_),
+                 "create pipeline layout")) {
+    return false;
+  }
+
+  VkShaderModule vertex = VK_NULL_HANDLE;
+  VkShaderModule fragment = VK_NULL_HANDLE;
+  const VkShaderModuleCreateInfo vertex_info{
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .codeSize = sizeof(kFullscreenVert),
+      .pCode = kFullscreenVert,
+  };
+  const VkShaderModuleCreateInfo fragment_info{
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .codeSize = sizeof(kClarityFrag),
+      .pCode = kClarityFrag,
+  };
+  bool ok =
+      succeeded(vk.CreateShaderModule(dev, &vertex_info, nullptr, &vertex), "create vertex shader") &&
+      succeeded(vk.CreateShaderModule(dev, &fragment_info, nullptr, &fragment), "create fragment shader");
+
+  if (ok) {
+    const VkPipelineShaderStageCreateInfo stages[] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vertex,
+         "main", nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+         fragment, "main", nullptr},
+    };
+    const VkPipelineVertexInputStateCreateInfo vertex_input{
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, nullptr, 0, 0, nullptr, 0, nullptr};
+    const VkPipelineInputAssemblyStateCreateInfo input_assembly{
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, nullptr, 0,
+        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_FALSE};
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height),
+                              0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, extent};
+    const VkPipelineViewportStateCreateInfo viewport_state{
+        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, nullptr, 0, 1, &viewport, 1, &scissor};
+    const VkPipelineRasterizationStateCreateInfo rasterization{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthClampEnable = VK_FALSE,
+        .rasterizerDiscardEnable = VK_FALSE,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+        .depthBiasEnable = VK_FALSE,
+        .depthBiasConstantFactor = 0.0f,
+        .depthBiasClamp = 0.0f,
+        .depthBiasSlopeFactor = 0.0f,
+        .lineWidth = 1.0f,
+    };
+    const VkPipelineMultisampleStateCreateInfo multisample{
+        VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        nullptr,
+        0,
+        VK_SAMPLE_COUNT_1_BIT,
+        VK_FALSE,
+        0.0f,
+        nullptr,
+        VK_FALSE,
+        VK_FALSE};
+    const VkPipelineColorBlendAttachmentState blend_attachment{
+        .blendEnable = VK_FALSE,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                          VK_COLOR_COMPONENT_A_BIT,
+    };
+    const VkPipelineColorBlendStateCreateInfo color_blend{
+        VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        nullptr,
+        0,
+        VK_FALSE,
+        VK_LOGIC_OP_COPY,
+        1,
+        &blend_attachment,
+        {0.0f, 0.0f, 0.0f, 0.0f}};
+    const VkGraphicsPipelineCreateInfo pipeline_info{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .stageCount = 2,
+        .pStages = stages,
+        .pVertexInputState = &vertex_input,
+        .pInputAssemblyState = &input_assembly,
+        .pTessellationState = nullptr,
+        .pViewportState = &viewport_state,
+        .pRasterizationState = &rasterization,
+        .pMultisampleState = &multisample,
+        .pDepthStencilState = nullptr,
+        .pColorBlendState = &color_blend,
+        .pDynamicState = nullptr,
+        .layout = pipeline_layout_,
+        .renderPass = render_pass_,
+        .subpass = 0,
+        .basePipelineHandle = VK_NULL_HANDLE,
+        .basePipelineIndex = -1,
+    };
+    ok = succeeded(vk.CreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline_),
+                   "create pipeline");
+  }
+  // Modules are only needed while the pipeline is created.
+  if (vertex != VK_NULL_HANDLE) vk.DestroyShaderModule(dev, vertex, nullptr);
+  if (fragment != VK_NULL_HANDLE) vk.DestroyShaderModule(dev, fragment, nullptr);
+  if (!ok) {
+    return false;
+  }
+
+  const VkCommandPoolCreateInfo pool_create{
+      .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .queueFamilyIndex = queue_family_,
+  };
+  return succeeded(vk.CreateCommandPool(dev, &pool_create, nullptr, &command_pool_), "create command pool");
+}
+
+bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
+  const DeviceDispatch& vk = device_.vk;
+  const VkDevice dev = device_.device;
+
+  const VkImageCreateInfo copy_info{
+      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .imageType = VK_IMAGE_TYPE_2D,
+      .format = format,
+      .extent = {extent.width, extent.height, 1},
+      .mipLevels = 1,
+      .arrayLayers = 1,
+      .samples = VK_SAMPLE_COUNT_1_BIT,
+      .tiling = VK_IMAGE_TILING_OPTIMAL,
+      .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+      .queueFamilyIndexCount = 0,
+      .pQueueFamilyIndices = nullptr,
+      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+  };
+  if (!succeeded(vk.CreateImage(dev, &copy_info, nullptr, &frame.copy), "create copy image")) return false;
+
+  VkMemoryRequirements requirements{};
+  vk.GetImageMemoryRequirements(dev, frame.copy, &requirements);
+  const auto memory_type = find_memory_type(device_.memory_properties, requirements.memoryTypeBits);
+  if (!memory_type) {
+    log::error("effect setup: no memory type fits the copy image");
+    return false;
+  }
+  const VkMemoryAllocateInfo allocate{
+      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+      .pNext = nullptr,
+      .allocationSize = requirements.size,
+      .memoryTypeIndex = *memory_type,
+  };
+  if (!succeeded(vk.AllocateMemory(dev, &allocate, nullptr, &frame.copy_memory), "allocate copy memory") ||
+      !succeeded(vk.BindImageMemory(dev, frame.copy, frame.copy_memory, 0), "bind copy memory")) {
+    return false;
+  }
+
+  VkImageViewCreateInfo view_info{
+      .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .image = frame.copy,
+      .viewType = VK_IMAGE_VIEW_TYPE_2D,
+      .format = format,
+      .components = {},
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+  };
+  if (!succeeded(vk.CreateImageView(dev, &view_info, nullptr, &frame.copy_view), "create copy view"))
+    return false;
+  view_info.image = frame.swapchain_image;
+  if (!succeeded(vk.CreateImageView(dev, &view_info, nullptr, &frame.swapchain_view),
+                 "create swapchain view")) {
+    return false;
+  }
+
+  const VkFramebufferCreateInfo framebuffer_info{
+      .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .renderPass = render_pass_,
+      .attachmentCount = 1,
+      .pAttachments = &frame.swapchain_view,
+      .width = extent.width,
+      .height = extent.height,
+      .layers = 1,
+  };
+  if (!succeeded(vk.CreateFramebuffer(dev, &framebuffer_info, nullptr, &frame.framebuffer),
+                 "create framebuffer")) {
+    return false;
+  }
+
+  const VkDescriptorSetAllocateInfo set_info{
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      .pNext = nullptr,
+      .descriptorPool = descriptor_pool_,
+      .descriptorSetCount = 1,
+      .pSetLayouts = &set_layout_,
+  };
+  if (!succeeded(vk.AllocateDescriptorSets(dev, &set_info, &frame.descriptor_set),
+                 "allocate descriptor set")) {
+    return false;
+  }
+  const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, frame.copy_view,
+                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkWriteDescriptorSet write{
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+      .pNext = nullptr,
+      .dstSet = frame.descriptor_set,
+      .dstBinding = 0,
+      .dstArrayElement = 0,
+      .descriptorCount = 1,
+      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+      .pImageInfo = &image_info,
+      .pBufferInfo = nullptr,
+      .pTexelBufferView = nullptr,
+  };
+  vk.UpdateDescriptorSets(dev, 1, &write, 0, nullptr);
+
+  const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
+  if (!succeeded(vk.CreateSemaphore(dev, &semaphore_info, nullptr, &frame.done), "create semaphore"))
+    return false;
+
+  const VkCommandBufferAllocateInfo command_info{
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+      .pNext = nullptr,
+      .commandPool = command_pool_,
+      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+      .commandBufferCount = 1,
+  };
+  if (!succeeded(vk.AllocateCommandBuffers(dev, &command_info, &frame.commands), "allocate command buffer")) {
+    return false;
+  }
+  // Command buffers we allocate need the loader's dispatch pointer, like any
+  // dispatchable handle the application would get.
+  return succeeded(device_.set_loader_data(dev, frame.commands), "set loader data on command buffer");
+}
+
+bool Effect::record(Frame& frame, VkExtent2D extent, const EffectParams& params) {
+  const DeviceDispatch& vk = device_.vk;
+  const VkCommandBuffer cmd = frame.commands;
+
+  // Simultaneous use: the same image can be presented again before the GPU has
+  // finished its previous submission of this buffer.
+  const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                       VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT, nullptr};
+  if (!succeeded(vk.BeginCommandBuffer(cmd, &begin), "begin command buffer")) return false;
+
+  // 1. The game's frame becomes a copy source; our copy becomes the destination.
+  const VkImageMemoryBarrier to_copy[] = {
+      image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_ACCESS_TRANSFER_READ_BIT),
+      image_barrier(frame.copy, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
+  };
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                        nullptr, 0, nullptr, 2, to_copy);
+
+  const VkImageCopy region{
+      .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .srcOffset = {0, 0, 0},
+      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .dstOffset = {0, 0, 0},
+      .extent = {extent.width, extent.height, 1},
+  };
+  vk.CmdCopyImage(cmd, frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.copy,
+                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+  // 2. The copy is read by the shader; the swapchain image is drawn into.
+  const VkImageMemoryBarrier to_draw[] = {
+      image_barrier(frame.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT),
+      image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT),
+  };
+  vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        0, 0, nullptr, 0, nullptr, 2, to_draw);
+
+  // 3. Draw the effect; the render pass ends in PRESENT_SRC.
+  const VkRenderPassBeginInfo pass{
+      .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+      .pNext = nullptr,
+      .renderPass = render_pass_,
+      .framebuffer = frame.framebuffer,
+      .renderArea = {{0, 0}, extent},
+      .clearValueCount = 0,
+      .pClearValues = nullptr,
+  };
+  vk.CmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+  vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  vk.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
+                           &frame.descriptor_set, 0, nullptr);
+  vk.CmdPushConstants(cmd, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), &params);
+  vk.CmdDraw(cmd, 3, 1, 0, 0);
+  vk.CmdEndRenderPass(cmd);
+
+  return succeeded(vk.EndCommandBuffer(cmd), "end command buffer");
+}
+
+Effect::~Effect() {
+  const DeviceDispatch& vk = device_.vk;
+  const VkDevice dev = device_.device;
+  for (Frame& frame : frames_) {
+    if (frame.done) vk.DestroySemaphore(dev, frame.done, nullptr);
+    if (frame.framebuffer) vk.DestroyFramebuffer(dev, frame.framebuffer, nullptr);
+    if (frame.swapchain_view) vk.DestroyImageView(dev, frame.swapchain_view, nullptr);
+    if (frame.copy_view) vk.DestroyImageView(dev, frame.copy_view, nullptr);
+    if (frame.copy) vk.DestroyImage(dev, frame.copy, nullptr);
+    if (frame.copy_memory) vk.FreeMemory(dev, frame.copy_memory, nullptr);
+  }
+  // Destroying the pools frees the command buffers and descriptor sets in them.
+  if (command_pool_) vk.DestroyCommandPool(dev, command_pool_, nullptr);
+  if (pipeline_) vk.DestroyPipeline(dev, pipeline_, nullptr);
+  if (pipeline_layout_) vk.DestroyPipelineLayout(dev, pipeline_layout_, nullptr);
+  if (descriptor_pool_) vk.DestroyDescriptorPool(dev, descriptor_pool_, nullptr);
+  if (set_layout_) vk.DestroyDescriptorSetLayout(dev, set_layout_, nullptr);
+  if (sampler_) vk.DestroySampler(dev, sampler_, nullptr);
+  if (render_pass_) vk.DestroyRenderPass(dev, render_pass_, nullptr);
+}
+
+}  // namespace pupshade
