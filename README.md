@@ -75,6 +75,32 @@ mistake, the menu shows a pink note with the line number and keeps the values it
 To rebind a key in game, open **Controls** in the menu, click the key and press the new
 one (or a combo like Ctrl+F10). Esc cancels.
 
+### ReShade shaders
+
+PupShade runs ReShade FX (`.fx`) shaders. Put shader packs in either place:
+
+```
+<game folder>/reshade-shaders/Shaders and /Textures   just this game (the ReShade layout)
+~/.local/share/pupshade/shaders and /textures         every game
+```
+
+Pick and order them in the menu's **Effects** tab, or in the game's file:
+
+```toml
+[fx]
+chain = [
+  { file = "SweetFX/Vibrance.fx", technique = "", enabled = true },  # "" = every technique
+  { file = "SMAA.fx", technique = "SMAA", enabled = true },
+]
+
+[fx.values."SweetFX/Vibrance.fx"]
+Vibrance = 0.25
+```
+
+Presets are the same `[fx]` table in `~/.config/pupshade/presets/<name>.toml`, so they
+can be shared. Effects that need the depth buffer (SSAO, depth of field) run without
+depth for now.
+
 ### Environment variables
 
 Launch options override the files for that session (they are written back only once
@@ -156,6 +182,7 @@ src/ui.*            Menu design: theme tokens, widgets, layout
 src/fonts.*         Inter, embedded into the library at build time
 src/fx_compiler.*   ReShade FX (.fx) to SPIR-V, via the vendored ReShadeFX compiler
 src/fx_uniforms.*   FX uniform block: UI annotations, user values, timer/frame/mouse sources
+src/fx_catalog.*    Shader folders, file names, the effect state the menu shows
 src/fx_runtime.*    FX on the GPU: textures, passes, the effect chain, background loading
 src/shaders/        GLSL sources, compiled to SPIR-V at build time
 src/runtime.*       Process-wide state: config, hotkeys, live settings, frame timing

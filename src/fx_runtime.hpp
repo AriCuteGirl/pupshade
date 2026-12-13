@@ -6,10 +6,12 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "fx_catalog.hpp"
 #include "fx_compiler.hpp"
 #include "fx_uniforms.hpp"
 
@@ -44,15 +46,6 @@ struct ChainImages {
   VkImageView color_view = VK_NULL_HANDLE;  // sampled views
   VkImageView color_srgb_view = VK_NULL_HANDLE;
   VkImageView blank_view = VK_NULL_HANDLE;  // 1x1 zero texture (DEPTH until M5)
-};
-
-/// One technique of a loaded effect, as the menu lists it.
-struct TechniqueInfo {
-  std::string name;
-  std::string label;
-  std::string tooltip;
-  bool enabled_by_default = false;
-  bool hidden = false;
 };
 
 /// A compiled .fx file with all its GPU objects. Built on a worker thread,
@@ -118,24 +111,34 @@ class FxEffect {
   bool initialized_ = false;
 };
 
-/// A list of effects to load, in order.
+/// The effect files a chain should hold, by settings name.
 struct ChainRequest {
-  std::vector<std::filesystem::path> files;
+  struct File {
+    std::string name;
+    std::filesystem::path path;
+  };
+  std::vector<File> files;
   CompileOptions options;
   std::vector<std::filesystem::path> texture_dirs;
 };
 
-/// One loaded effect file with the state the chain keeps for it.
+/// One loaded effect file.
 struct LoadedEffect {
+  std::string name;
   std::unique_ptr<FxEffect> effect;
-  std::vector<bool> technique_enabled;
 };
 
 /// A file that failed to load, with the message for the menu.
 struct LoadError {
-  std::filesystem::path path;
+  std::string name;
   std::string message;
 };
+
+/// One technique to draw: effects()[effect].techniques()[technique].
+struct ChainStep {
+  size_t effect = 0;
+  size_t technique = 0;
+}; 
 
 /// The swapchain's effect chain.
 class FxChain {
@@ -145,22 +148,27 @@ class FxChain {
   FxChain(const FxChain&) = delete;
   FxChain& operator=(const FxChain&) = delete;
 
-  /// Starts compiling `request` on a worker thread; the current effects keep
-  /// running until the new ones are ready. A newer request replaces an older
-  /// one still in progress.
+  /// Makes the chain hold exactly the files of `request`. Files already loaded
+  /// are kept; the others compile on a worker thread while the current effects
+  /// keep running. A newer request replaces an older one still in progress.
   void load(ChainRequest request);
   /// True while a load is in progress.
   bool loading() const { return loading_.load(); }
-  /// Moves finished work in. Returns the effects being replaced: the caller
-  /// must wait until the GPU no longer uses them before dropping them.
-  std::vector<LoadedEffect> adopt();
+  /// Moves finished work in. Returns nullopt when there was none, else the
+  /// effects being replaced: the caller must wait until the GPU no longer uses
+  /// them before dropping them.
+  std::optional<std::vector<LoadedEffect>> adopt();
 
   std::vector<LoadedEffect>& effects() { return effects_; }
   const std::vector<LoadError>& errors() const { return errors_; }
+  /// Index of the loaded effect called `name`, or nullopt.
+  std::optional<size_t> find(const std::string& name) const;
+  /// What record_effects() draws, in order. Indices must be valid for effects().
+  void set_steps(std::vector<ChainStep> steps) { steps_ = std::move(steps); }
 
   /// Copies the presented image into the chain (it must be in TRANSFER_SRC_OPTIMAL).
   void record_input(VkCommandBuffer cmd, VkImage source);
-  /// Runs every enabled technique.
+  /// Draws the steps.
   void record_effects(VkCommandBuffer cmd, const FrameInfo& frame);
   /// The final picture, sampled with the view matching `swapchain_format`
   /// (sRGB swapchains read through the sRGB view, so values round-trip).
@@ -170,7 +178,7 @@ class FxChain {
   explicit FxChain(DeviceData& device);
   bool create_image(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage, bool mutable_format,
                     VkImage& image, VkDeviceMemory& memory);
-  void worker(ChainRequest request, std::stop_token stop);
+  void worker(ChainRequest request, std::vector<std::string> loaded, std::stop_token stop);
 
   DeviceData& device_;
   ChainImages images_;
@@ -182,6 +190,8 @@ class FxChain {
 
   std::vector<LoadedEffect> effects_;
   std::vector<LoadError> errors_;
+  std::vector<ChainStep> steps_;
+  std::vector<std::string> requested_;  // names of the newest request, in order
 
   std::mutex pending_mutex_;
   bool pending_ready_ = false;

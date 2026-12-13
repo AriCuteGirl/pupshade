@@ -32,15 +32,20 @@
   SweetFX Technicolor2/Vignette/Cartoon, SMAA (visibly smoother edges), prod80 Bloom, LUT
   (neutral LUT = identical output); FX smoke test covers 4 effects + a broken one.
 
+- M4 step 3 done in container: src/fx_catalog (shader folders: <cwd>/reshade-shaders/{Shaders,
+  Textures} then $XDG_DATA_HOME/pupshade/{shaders,textures}; all subfolders are include and
+  texture paths), [fx] in the TOML (chain of {file, technique, enabled}, fx.values per file,
+  preset name), presets in ~/.config/pupshade/presets/<name>.toml. Effect::sync_fx follows
+  the runtime's FX settings by version: loads only new files, keeps loaded ones, sets draw
+  steps and uniform values, publishes fx::Status for the menu. Verified on Xvfb: game-folder
+  SweetFX pack from a TOML chain, values applied, hot edit swaps effects with no reload of
+  kept ones; validation 0 errors.
+
 ## Next
-- M4 step 3: shader discovery (~/.local/share/pupshade/{shaders,textures}, game-dir
-  reshade-shaders/{Shaders,Textures}; every Shaders dir is an include path), per-game effect
-  order/enabled/uniform values in the game TOML, presets. Then 4: sidebar menu.
-- Plan doc still needs: key rebinding (done in M3), anti-cheat safe mode (M5).
-- M5 idea (owner interested): anti-cheat safe mode (no helper, no input filter, no depth
-  online, badge in menu). Helper must not be used in EAC games (e.g. DBD).
-- Polish ideas: real backdrop blur behind the glass (we already copy the frame),
-  open/close animation, gamepad navigation.
+- M4 step 4: menu sidebar (Effects, Presets, Controls, Settings), Effects list (catalog +
+  status: toggle, drag reorder, uniforms from UniformInfo), Presets (save/load/list).
+  Ask owner nothing new: layout approved (left sidebar, pink glass).
+- Then step 5: Dying Light test.
 
 ## Gotchas
 - ReShadeFX SPIR-V is version 1.3: needs a Vulkan 1.1 device (DXVK/VKD3D need 1.3 anyway).
@@ -54,6 +59,9 @@
   PUPSHADE_VIBRANCE=0 is (checked on Xvfb).
 - Packs keep textures in a separate Textures dir; a missing `source` texture fails the
   effect with a message (a black LUT screen otherwise).
+- A file chain entry with technique "" = every non-hidden technique of the file.
+- Settings reload layers files over live values: deleting an fx value line by hand keeps
+  the live value until restart.
 - Chain images are shared by all swapchain images: correct only because every submit is
   on the present queue and begins with an ALL_COMMANDS barrier.
 - i386 x87: a float literal compares with extended precision (FLT_EVAL_METHOD 2); compare

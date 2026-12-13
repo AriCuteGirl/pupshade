@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "config.hpp"
+#include "fx_catalog.hpp"
 #include "fx_compiler.hpp"
 #include "fx_uniforms.hpp"
 #include "input.hpp"
@@ -177,7 +178,7 @@ void test_settings_file() {
   expect(file.changed_on_disk(), "outside edit is noticed");
   expect(file.load(loaded).empty() && loaded.sharpen == edited_sharpen, "outside edit is read");
 
-  std::ofstream(file.path()) << std::string(70 * 1024, '#');
+  std::ofstream(file.path()) << std::string(1100 * 1024, '#');
   expect(!file.load(loaded).empty(), "oversized file refused");
 
   expect(pupshade::settings::game_file_name("DyingLightGame.exe") == "dyinglightgame.exe.toml", "file name");
@@ -303,6 +304,100 @@ void test_fx_uniforms() {
   expect(u.data().size() % 16 == 0 && !u.data().empty(), "block is 16-byte sized");
 }
 
+void test_fx_settings() {
+  using pupshade::settings::FxEntry;
+  using pupshade::settings::parse;
+  using pupshade::settings::Settings;
+  const Settings base;
+  auto parsed = parse(
+      "[fx]\n"
+      "preset = \"Cozy\"\n"
+      "chain = [ { file = \"SweetFX/Vibrance.fx\", technique = \"\" },\n"
+      "          { file = \"SMAA.fx\", technique = \"SMAA\", enabled = false } ]\n"
+      "[fx.values.\"SweetFX/Vibrance.fx\"]\n"
+      "Vibrance = 0.25\n"
+      "VibranceRGBBalance = [1, 0.5, 2]\n"
+      "Enabled = true\n",
+      base);
+  expect(parsed.error.empty(), "fx table parses");
+  const auto& fx = parsed.settings.fx;
+  expect(fx.preset == "Cozy", "preset name read");
+  expect(fx.chain && fx.chain->size() == 2 && (*fx.chain)[1] == FxEntry{"SMAA.fx", "SMAA", false}, "chain read");
+  const auto& values = fx.values.at("SweetFX/Vibrance.fx");
+  expect(values.at("Vibrance") == std::vector<float>{0.25f}, "scalar value");
+  expect(values.at("VibranceRGBBalance") == std::vector<float>{1.0f, 0.5f, 2.0f}, "list value");
+  expect(values.at("Enabled") == std::vector<float>{1.0f}, "bool value");
+
+  Settings with_fx = parsed.settings;
+  with_fx.fx.values["Odd \"name\".fx"]["X"] = {-1.5f};
+  auto round = parse(pupshade::settings::serialize(with_fx, "game.exe"), base);
+  expect(round.error.empty() && round.settings == with_fx, "fx settings round trip, with quotes in names");
+
+  auto layered = parse("[fx.values.\"SweetFX/Vibrance.fx\"]\nVibrance = 0.5\n", parsed.settings);
+  expect(layered.settings.fx.chain == fx.chain, "a file without chain keeps the earlier chain");
+  expect(layered.settings.fx.values.at("SweetFX/Vibrance.fx").at("Vibrance") == std::vector<float>{0.5f} &&
+             layered.settings.fx.values.at("SweetFX/Vibrance.fx").count("Enabled") == 1,
+         "values merge key by key");
+
+  auto bad = parse("[fx]\nchain = [ { technique = \"x\" } ]\n[fx.values.\"a.fx\"]\nY = \"no\"\nZ = nan\n", base);
+  expect(!bad.error.empty() && bad.settings.fx.chain && bad.settings.fx.chain->empty(), "entry without file refused");
+  expect(bad.settings.fx.values["a.fx"].empty(), "text and NaN values refused");
+
+  expect(!pupshade::settings::preset_path("../../etc").has_value() ||
+             pupshade::settings::preset_path("../../etc")->filename() == "etc.toml",
+         "preset names cannot leave the presets folder");
+  expect(!pupshade::settings::preset_path("///").has_value(), "empty preset name refused");
+}
+
+void test_fx_presets_and_catalog() {
+  namespace fs = std::filesystem;
+  namespace st = pupshade::settings;
+  const fs::path dir = fs::temp_directory_path() / ("pupshade-fx-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  const char* old_config = std::getenv("XDG_CONFIG_HOME");
+  const char* old_data = std::getenv("XDG_DATA_HOME");
+  const std::string saved_config = old_config ? old_config : "";
+  const std::string saved_data = old_data ? old_data : "";
+  setenv("XDG_CONFIG_HOME", (dir / "config").c_str(), 1);
+  setenv("XDG_DATA_HOME", (dir / "data").c_str(), 1);
+
+  st::FxSettings fx;
+  fx.chain = std::vector<st::FxEntry>{{"Vibrance.fx", "", true}};
+  fx.values["Vibrance.fx"]["Vibrance"] = {0.5f};
+  expect(st::save_preset("Cozy evening", fx).empty(), "preset saves");
+  expect(st::list_presets() == std::vector<std::string>{"Cozy evening"}, "preset listed");
+  st::FxSettings loaded;
+  expect(st::load_preset("Cozy evening", loaded).empty(), "preset loads");
+  expect(loaded.chain == fx.chain && loaded.values == fx.values && loaded.preset == "Cozy evening",
+         "preset round trips and names itself");
+  expect(!st::load_preset("missing", loaded).empty(), "missing preset reports an error");
+
+  // Shader folders: game pack first, then the user's own; names are relative.
+  const fs::path game = dir / "game";
+  fs::create_directories(game / "reshade-shaders" / "Shaders" / "SweetFX");
+  fs::create_directories(game / "reshade-shaders" / "Textures");
+  fs::create_directories(dir / "data" / "pupshade" / "shaders");
+  std::ofstream(game / "reshade-shaders" / "Shaders" / "SweetFX" / "Vibrance.fx") << "\n";
+  std::ofstream(game / "reshade-shaders" / "Shaders" / "ReShade.fxh") << "\n";
+  std::ofstream(dir / "data" / "pupshade" / "shaders" / "Mine.FX") << "\n";
+  std::ofstream(dir / "data" / "pupshade" / "shaders" / "sweetfx_vibrance.txt") << "\n";
+  const pupshade::fx::Catalog catalog = pupshade::fx::scan(pupshade::fx::default_roots(game));
+  expect(catalog.files.size() == 2 && catalog.files[0].name == "Mine.FX" &&
+             catalog.files[1].name == "SweetFX/Vibrance.fx",
+         "catalog lists .fx files by relative name, sorted");
+  expect(catalog.resolve("sweetfx/vibrance.fx").has_value(), "names resolve case-insensitively");
+  expect(!catalog.resolve("Nope.fx").has_value(), "unknown name does not resolve");
+  expect(catalog.include_dirs.size() == 3, "every shader folder is an include path");
+  expect(!catalog.texture_dirs.empty() && catalog.texture_dirs[0] == game / "reshade-shaders" / "Textures",
+         "texture folders come first");
+
+  setenv("XDG_CONFIG_HOME", saved_config.c_str(), 1);
+  setenv("XDG_DATA_HOME", saved_data.c_str(), 1);
+  if (!old_config) unsetenv("XDG_CONFIG_HOME");
+  if (!old_data) unsetenv("XDG_DATA_HOME");
+  fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -317,6 +412,8 @@ int main() {
   test_fx_two_pass();
   test_fx_depth_and_errors();
   test_fx_uniforms();
+  test_fx_settings();
+  test_fx_presets_and_catalog();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }

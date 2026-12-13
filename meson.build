@@ -42,6 +42,7 @@ endforeach
 # Pure logic, shared with the unit tests.
 core_sources = files(
   'src/config.cpp',
+  'src/fx_catalog.cpp',
   'src/fx_compiler.cpp',
   'src/fx_uniforms.cpp',
   'src/keybind.cpp',

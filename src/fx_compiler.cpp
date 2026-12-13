@@ -130,6 +130,7 @@ CompileResult compile_source(std::string source, const std::filesystem::path& pa
   }
   // Whatever the parser printed on success is warnings only.
   effect.warnings = std::move(result.errors);
+  if (effect.warnings.find_first_not_of(" \t\r\n") == std::string::npos) effect.warnings.clear();
   result.errors.clear();
   result.effect = std::move(effect);
   return result;

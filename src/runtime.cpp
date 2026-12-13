@@ -45,6 +45,8 @@ Runtime::Runtime() : identity_(process::current()) {
   effects_enabled = start.effects;
   menu_binding_ = start.menu_key;
   effects_binding_ = start.effects_key;
+  fx_ = start.fx;
+  rescan_shaders();
   input_ = X11Input::open(menu_binding_, effects_binding_);
   if (input_ != nullptr) {
     log::info("press {} for the menu, {} to toggle effects", keybind::to_string(menu_binding_),
@@ -57,7 +59,7 @@ Runtime::Runtime() : identity_(process::current()) {
 }
 
 settings::Settings Runtime::current_settings() const {
-  return {effects_enabled.load(), sharpen.load(), vibrance.load(), menu_binding_, effects_binding_};
+  return {effects_enabled.load(), sharpen.load(), vibrance.load(), menu_binding_, effects_binding_, fx_};
 }
 
 void Runtime::report_settings_error(const settings::File& file, std::string error) {
@@ -154,6 +156,10 @@ void Runtime::handle_capture() {
 }
 
 void Runtime::apply(const settings::Settings& s) {
+  if (s.fx != fx_) {
+    fx_ = s.fx;
+    ++fx_version_;
+  }
   effects_enabled = s.effects;
   sharpen = s.sharpen;
   vibrance = s.vibrance;
@@ -250,6 +256,49 @@ std::string Runtime::engine() const {
 void Runtime::set_engine(std::string engine) {
   std::lock_guard lock(mutex_);
   engine_ = std::move(engine);
+}
+
+}  // namespace pupshade
+
+namespace pupshade {
+
+settings::FxSettings Runtime::fx_settings() const {
+  std::lock_guard lock(mutex_);
+  return fx_;
+}
+
+void Runtime::set_fx_settings(settings::FxSettings fx) {
+  std::lock_guard lock(mutex_);
+  if (fx == fx_) return;
+  fx_ = std::move(fx);
+  ++fx_version_;  // sync_settings sees the change and autosaves it
+}
+
+std::shared_ptr<const fx::Catalog> Runtime::fx_catalog() const {
+  std::lock_guard lock(mutex_);
+  return catalog_;
+}
+
+void Runtime::rescan_shaders() {
+  std::error_code ec;
+  // Steam starts games in their install folder, where reshade-shaders lives.
+  const std::filesystem::path game_dir = std::filesystem::current_path(ec);
+  auto catalog = std::make_shared<const fx::Catalog>(fx::scan(fx::default_roots(ec ? std::filesystem::path() : game_dir)));
+  log::info("fx: {} shader files found", catalog->files.size());
+  std::lock_guard lock(mutex_);
+  catalog_ = std::move(catalog);
+  ++fx_version_;  // names may resolve differently now
+}
+
+std::shared_ptr<const fx::Status> Runtime::fx_status() const {
+  std::lock_guard lock(mutex_);
+  return fx_status_;
+}
+
+void Runtime::publish_fx_status(fx::Status status) {
+  std::lock_guard lock(mutex_);
+  status.generation = ++fx_status_generation_;
+  fx_status_ = std::make_shared<const fx::Status>(std::move(status));
 }
 
 }  // namespace pupshade

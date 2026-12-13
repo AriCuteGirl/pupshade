@@ -8,6 +8,7 @@
 #include <string>
 
 #include "config.hpp"
+#include "fx_catalog.hpp"
 #include "input.hpp"
 #include "process.hpp"
 
@@ -59,6 +60,18 @@ class Runtime {
   std::atomic<bool> effects_enabled{true};
   std::atomic<bool> menu_open{false};
 
+  /// ReShade FX settings (chain order, values) the menu edits. The version
+  /// changes with every change, so frames copy them only when needed.
+  settings::FxSettings fx_settings() const;
+  uint64_t fx_settings_version() const { return fx_version_.load(); }
+  void set_fx_settings(settings::FxSettings fx);
+  /// The shader files found at start (or the last rescan).
+  std::shared_ptr<const fx::Catalog> fx_catalog() const;
+  void rescan_shaders();
+  /// Loaded effects as the present thread last published them, for the menu.
+  std::shared_ptr<const fx::Status> fx_status() const;
+  void publish_fx_status(fx::Status status);
+
   /// Smoothed frames per second over recent presents.
   float fps() const { return fps_.load(); }
   /// Rendering engine the game reported (DXVK, vkd3d, ...), for the menu.
@@ -107,6 +120,11 @@ class Runtime {
   std::chrono::steady_clock::time_point last_frame_{};
   std::atomic<float> fps_{0.0f};
   std::string engine_;
+  settings::FxSettings fx_;
+  std::atomic<uint64_t> fx_version_{1};
+  std::shared_ptr<const fx::Catalog> catalog_;
+  std::shared_ptr<const fx::Status> fx_status_;
+  uint64_t fx_status_generation_ = 0;
 };
 
 }  // namespace pupshade

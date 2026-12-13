@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "fx_runtime.hpp"
+#include "settings.hpp"
 
 namespace pupshade {
 
@@ -64,9 +65,15 @@ class Effect {
   bool create_shared(VkFormat format, VkExtent2D extent);
   bool create_frame(Frame& frame, VkFormat format, VkExtent2D extent);
   void record_effect(const Frame& frame, const EffectParams& params, const FrameState& state);
-  void start_fx_load();
-  /// Takes finished FX loads; waits for in-flight frames before freeing the old effects.
-  void adopt_fx();
+  /// Follows the runtime's FX settings: loads/unloads files, sets the draw
+  /// order and uniform values, and publishes the state for the menu.
+  void sync_fx();
+  /// Takes finished FX loads; waits for in-flight frames before freeing the old
+  /// effects. True if the effect list changed.
+  bool adopt_fx();
+  void load_fx_files();
+  void apply_fx_settings();
+  void publish_fx_status();
   Overlay* overlay_for(VkQueue queue);
 
   DeviceData& device_;
@@ -83,6 +90,10 @@ class Effect {
   VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;  // Clarity's input: the chain's output
   std::unique_ptr<fx::FxChain> chain_;
   bool fx_supported_ = false;
+  uint64_t fx_version_seen_ = 0;
+  settings::FxSettings fx_settings_;
+  std::vector<std::string> fx_requested_;  // file names of the last load request
+  bool fx_was_loading_ = false;
   double timer_ms_ = 0.0;
   uint32_t frame_count_ = 0;
   VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;

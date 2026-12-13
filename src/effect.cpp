@@ -1,5 +1,6 @@
 #include "effect.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 #include "dispatch.hpp"
@@ -77,7 +78,6 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
   // ReShadeFX emits SPIR-V 1.3, which needs Vulkan 1.1 (every DXVK/VKD3D game has it).
   effect->fx_supported_ = device.api_version >= VK_API_VERSION_1_1;
   if (!effect->fx_supported_) log::warn("fx: the game uses Vulkan 1.0; ReShade FX effects are off");
-  effect->start_fx_load();
   return effect;
 }
 
@@ -452,16 +452,50 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
   vk.CmdEndRenderPass(cmd);
 }
 
-void Effect::start_fx_load() {
-  const Config& config = Runtime::get().config();
-  if (!fx_supported_ || config.fx_files.empty()) return;
-  fx::ChainRequest request;
-  for (const std::string& file : config.fx_files) {
-    request.files.emplace_back(file);
-    const auto dir = request.files.back().parent_path();
-    request.options.include_dirs.push_back(dir);
-    request.texture_dirs.push_back(dir);
+void Effect::sync_fx() {
+  if (!fx_supported_) return;
+  Runtime& runtime = Runtime::get();
+  const bool adopted = adopt_fx();
+  const uint64_t version = runtime.fx_settings_version();
+  const bool changed = version != fx_version_seen_;
+  if (changed) {
+    fx_version_seen_ = version;
+    fx_settings_ = runtime.fx_settings();
+    load_fx_files();
   }
+  if (changed || adopted) apply_fx_settings();
+  const bool loading = chain_->loading();
+  if (changed || adopted || loading != fx_was_loading_) publish_fx_status();
+  fx_was_loading_ = loading;
+}
+
+void Effect::load_fx_files() {
+  const std::shared_ptr<const fx::Catalog> catalog = Runtime::get().fx_catalog();
+  // Files with an enabled technique, plus loaded ones still listed (so turning a
+  // technique off and on again is instant), in chain order.
+  std::vector<std::string> names;
+  const std::vector<settings::FxEntry> chain = fx_settings_.chain.value_or(std::vector<settings::FxEntry>{});
+  for (const settings::FxEntry& e : chain) {
+    if (std::find(names.begin(), names.end(), e.file) != names.end()) continue;
+    if (e.enabled || chain_->find(e.file)) names.push_back(e.file);
+  }
+  if (names == fx_requested_) return;
+  fx_requested_ = names;
+
+  fx::ChainRequest request;
+  for (const std::string& name : names) {
+    const auto path = catalog ? catalog->resolve(name) : std::nullopt;
+    if (!path) {
+      log::warn("fx: shader file '{}' not found in the shader folders", name);
+      continue;
+    }
+    request.files.push_back({name, *path});
+  }
+  if (catalog) {
+    request.options.include_dirs = catalog->include_dirs;
+    request.texture_dirs = catalog->texture_dirs;
+  }
+  for (const auto& file : request.files) request.texture_dirs.push_back(file.path.parent_path());
   request.options.width = extent_.width;
   request.options.height = extent_.height;
   request.options.color_bit_depth = format_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
@@ -478,15 +512,74 @@ void Effect::start_fx_load() {
   chain_->load(std::move(request));
 }
 
-void Effect::adopt_fx() {
-  std::vector<fx::LoadedEffect> retired = chain_->adopt();
-  if (retired.empty()) return;
+void Effect::apply_fx_settings() {
+  std::vector<fx::LoadedEffect>& effects = chain_->effects();
+  // Uniform values: the user's where set, the shader's default elsewhere.
+  for (fx::LoadedEffect& loaded : effects) {
+    fx::Uniforms& uniforms = loaded.effect->uniforms();
+    const auto file = fx_settings_.values.find(loaded.name);
+    for (size_t i = 0; i < uniforms.infos().size(); ++i) {
+      if (uniforms.infos()[i].source != fx::Source::kNone) continue;
+      uniforms.reset(i);
+      if (file == fx_settings_.values.end()) continue;
+      if (const auto value = file->second.find(uniforms.infos()[i].name); value != file->second.end()) {
+        uniforms.set(i, value->second);
+      }
+    }
+  }
+  // Draw order: the chain, enabled entries only.
+  std::vector<fx::ChainStep> steps;
+  for (const settings::FxEntry& e : fx_settings_.chain.value_or(std::vector<settings::FxEntry>{})) {
+    if (!e.enabled) continue;
+    const std::optional<size_t> index = chain_->find(e.file);
+    if (!index) continue;
+    const auto& techniques = effects[*index].effect->techniques();
+    for (size_t t = 0; t < techniques.size(); ++t) {
+      const bool wanted = e.technique.empty() ? (!techniques[t].hidden || techniques[t].enabled_by_default)
+                                              : techniques[t].name == e.technique;
+      if (wanted) steps.push_back({*index, t});
+    }
+  }
+  chain_->set_steps(std::move(steps));
+}
+
+void Effect::publish_fx_status() {
+  fx::Status status;
+  status.loading = chain_->loading();
+  for (const fx::LoadedEffect& loaded : chain_->effects()) {
+    fx::FileStatus file;
+    file.name = loaded.name;
+    file.loaded = true;
+    file.uses_depth = loaded.effect->uses_depth();
+    file.techniques = loaded.effect->techniques();
+    fx::Uniforms defaults = loaded.effect->uniforms();
+    file.uniforms = defaults.infos();
+    for (size_t i = 0; i < file.uniforms.size(); ++i) {
+      defaults.reset(i);
+      file.defaults.push_back(defaults.get(i));
+    }
+    status.files.push_back(std::move(file));
+  }
+  for (const fx::LoadError& error : chain_->errors()) {
+    fx::FileStatus file;
+    file.name = error.name;
+    file.error = error.message;
+    status.files.push_back(std::move(file));
+  }
+  Runtime::get().publish_fx_status(std::move(status));
+}
+
+bool Effect::adopt_fx() {
+  std::optional<std::vector<fx::LoadedEffect>> retired = chain_->adopt();
+  if (!retired) return false;
+  if (retired->empty()) return true;
   // Rare (only when the effect list changes): wait until no frame uses them.
   std::vector<VkFence> fences;
   for (const Frame& f : frames_) fences.push_back(f.in_flight);
   succeeded(device_.vk.WaitForFences(device_.device, static_cast<uint32_t>(fences.size()), fences.data(), VK_TRUE,
                                      UINT64_MAX),
             "wait for frames before freeing effects");
+  return true;
 }
 
 Overlay* Effect::overlay_for(VkQueue queue) {
@@ -504,7 +597,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     log::error("present of unknown swapchain image {}", image_index);
     return std::nullopt;
   }
-  adopt_fx();
+  sync_fx();
   Overlay* overlay = state.menu_open ? overlay_for(queue) : nullptr;
   const bool menu = overlay != nullptr && overlay->build(state);
   if (!state.effects && !menu) {

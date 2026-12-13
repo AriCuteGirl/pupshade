@@ -4,6 +4,8 @@
 
 #include <ctime>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +18,31 @@
 /// Later files override earlier ones key by key.
 namespace pupshade::settings {
 
+/// One technique in the effect chain. `file` is a shader file name relative to
+/// a shader folder ("SweetFX/Vibrance.fx") or an absolute path. An empty
+/// `technique` stands for every technique of the file.
+struct FxEntry {
+  std::string file;
+  std::string technique;
+  bool enabled = true;
+
+  bool operator==(const FxEntry&) const = default;
+};
+
+/// User values of uniforms: file -> uniform name -> values. Missing = shader default.
+using FxValues = std::map<std::string, std::map<std::string, std::vector<float>>>;
+
+/// The ReShade FX part of the settings, [fx] in the files and in presets.
+struct FxSettings {
+  /// Techniques in drawing order. Unset means "not given here" (files merge).
+  std::optional<std::vector<FxEntry>> chain;
+  FxValues values;
+  /// Name of the preset this came from, shown in the menu; empty if none.
+  std::string preset;
+
+  bool operator==(const FxSettings&) const = default;
+};
+
 struct Settings {
   bool effects = true;
   /// Clarity sharpening strength, 0..1.
@@ -24,6 +51,7 @@ struct Settings {
   float vibrance = 0.3f;
   keybind::Binding menu_key{0, "Home"};
   keybind::Binding effects_key{0, "Delete"};
+  FxSettings fx;
 
   bool operator==(const Settings&) const = default;
 };
@@ -44,6 +72,23 @@ Parsed parse(std::string_view text, const Settings& base);
 
 /// The file contents for `settings`, with a header comment naming `game`.
 std::string serialize(const Settings& settings, std::string_view game);
+
+/// A preset file: only the [fx] table. Same rules as parse().
+struct ParsedPreset {
+  FxSettings fx;
+  std::string error;
+};
+ParsedPreset parse_preset(std::string_view text);
+std::string serialize_preset(const FxSettings& fx, std::string_view name);
+
+/// $XDG_CONFIG_HOME/pupshade/presets/<name>.toml for a preset name; nullopt if the
+/// name is unusable (empty, or nothing printable left after cleaning).
+std::optional<std::filesystem::path> preset_path(std::string_view name);
+/// Preset names found in the presets folder, sorted.
+std::vector<std::string> list_presets();
+/// Reads or writes a preset file. Return an error message, or empty.
+std::string load_preset(std::string_view name, FxSettings& out);
+std::string save_preset(std::string_view name, const FxSettings& fx);
 
 /// $XDG_CONFIG_HOME/pupshade, or ~/.config/pupshade; empty if neither is known.
 std::filesystem::path config_dir();

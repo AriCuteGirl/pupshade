@@ -1132,51 +1132,82 @@ void FxChain::load(ChainRequest request) {
     worker_.request_stop();
     worker_.join();
   }
+  std::vector<std::string> loaded;
+  for (const LoadedEffect& e : effects_) loaded.push_back(e.name);
   loading_ = true;
-  worker_ = std::jthread([this, request = std::move(request)](std::stop_token stop) mutable {
-    worker(std::move(request), stop);
+  worker_ = std::jthread([this, request = std::move(request), loaded = std::move(loaded)](std::stop_token stop) mutable {
+    worker(std::move(request), std::move(loaded), stop);
   });
 }
 
-void FxChain::worker(ChainRequest request, std::stop_token stop) {
-  std::vector<LoadedEffect> effects;
+void FxChain::worker(ChainRequest request, std::vector<std::string> loaded, std::stop_token stop) {
+  std::vector<LoadedEffect> built;
   std::vector<LoadError> errors;
-  for (const std::filesystem::path& file : request.files) {
+  std::vector<std::string> names;
+  for (const ChainRequest::File& file : request.files) {
+    names.push_back(file.name);
+    if (std::find(loaded.begin(), loaded.end(), file.name) != loaded.end()) continue;
     if (stop.stop_requested()) return;
-    const CompileResult compiled = compile(file, request.options);
+    CompileOptions options = request.options;
+    options.include_dirs.insert(options.include_dirs.begin(), file.path.parent_path());
+    const CompileResult compiled = compile(file.path, options);
     if (!compiled.effect) {
-      log::warn("fx: {} failed to compile:\n{}", file.string(), compiled.errors);
-      errors.push_back({file, compiled.errors});
+      log::warn("fx: {} failed to compile:\n{}", file.name, compiled.errors);
+      errors.push_back({file.name, compiled.errors});
       continue;
     }
     std::string error;
-    std::unique_ptr<FxEffect> effect = FxEffect::create(device_, *compiled.effect, images_, request.texture_dirs, error);
+    std::unique_ptr<FxEffect> effect =
+        FxEffect::create(device_, *compiled.effect, images_, request.texture_dirs, error);
     if (effect == nullptr) {
-      log::warn("fx: {}: {}", file.string(), error);
-      errors.push_back({file, error});
+      log::warn("fx: {}: {}", file.name, error);
+      errors.push_back({file.name, error});
       continue;
     }
-    if (!effect->warnings().empty()) log::debug("fx: {} warnings:\n{}", file.string(), effect->warnings());
-    LoadedEffect loaded;
-    for (const TechniqueInfo& t : effect->techniques()) loaded.technique_enabled.push_back(!t.hidden || t.enabled_by_default);
-    loaded.effect = std::move(effect);
-    effects.push_back(std::move(loaded));
+    if (!effect->warnings().empty()) log::debug("fx: {} warnings:\n{}", file.name, effect->warnings());
+    built.push_back({file.name, std::move(effect)});
   }
   std::lock_guard lock(pending_mutex_);
-  pending_effects_ = std::move(effects);
+  pending_effects_ = std::move(built);
   pending_errors_ = std::move(errors);
+  requested_ = std::move(names);
   pending_ready_ = true;
   loading_ = false;
 }
 
-std::vector<LoadedEffect> FxChain::adopt() {
+std::optional<size_t> FxChain::find(const std::string& name) const {
+  for (size_t i = 0; i < effects_.size(); ++i) {
+    if (effects_[i].name == name) return i;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::vector<LoadedEffect>> FxChain::adopt() {
   std::lock_guard lock(pending_mutex_);
-  if (!pending_ready_) return {};
+  if (!pending_ready_) return std::nullopt;
   pending_ready_ = false;
-  std::vector<LoadedEffect> retired = std::move(effects_);
-  effects_ = std::move(pending_effects_);
+  // New list in request order: kept effects move over, fresh ones join, the rest retire.
+  std::vector<LoadedEffect> next;
+  for (const std::string& name : requested_) {
+    auto take = [&](std::vector<LoadedEffect>& from) {
+      for (LoadedEffect& e : from) {
+        if (e.effect != nullptr && e.name == name) {
+          next.push_back(std::move(e));
+          return true;
+        }
+      }
+      return false;
+    };
+    if (!take(effects_)) take(pending_effects_);
+  }
+  std::vector<LoadedEffect> retired;
+  for (LoadedEffect& e : effects_) {
+    if (e.effect != nullptr) retired.push_back(std::move(e));
+  }
+  effects_ = std::move(next);
   errors_ = std::move(pending_errors_);
   pending_effects_.clear();
+  steps_.clear();  // indices changed: the owner sets new steps
   size_t techniques = 0;
   for (const LoadedEffect& e : effects_) techniques += e.effect->techniques().size();
   log::info("fx chain ready: {} effects, {} techniques, {} failed", effects_.size(), techniques, errors_.size());
@@ -1226,15 +1257,17 @@ void FxChain::record_input(VkCommandBuffer cmd, VkImage source) {
 }
 
 void FxChain::record_effects(VkCommandBuffer cmd, const FrameInfo& frame) {
-  for (LoadedEffect& loaded : effects_) {
-    bool any = false;
-    for (bool on : loaded.technique_enabled) any = any || on;
-    if (!any) continue;
-    loaded.effect->uniforms().update_sources(frame);
-    loaded.effect->record_uniforms(cmd);
-    for (size_t i = 0; i < loaded.technique_enabled.size(); ++i) {
-      if (loaded.technique_enabled[i]) loaded.effect->record_technique(cmd, i);
-    }
+  // Uniforms first (transfers cannot happen inside the passes), once per effect.
+  std::vector<bool> uploaded(effects_.size(), false);
+  for (const ChainStep& step : steps_) {
+    if (step.effect >= effects_.size() || uploaded[step.effect]) continue;
+    uploaded[step.effect] = true;
+    FxEffect& effect = *effects_[step.effect].effect;
+    effect.uniforms().update_sources(frame);
+    effect.record_uniforms(cmd);
+  }
+  for (const ChainStep& step : steps_) {
+    if (step.effect < effects_.size()) effects_[step.effect].effect->record_technique(cmd, step.technique);
   }
 }
 

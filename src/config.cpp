@@ -67,12 +67,15 @@ Config Config::from_environment(const settings::Settings& base) {
   config.start_menu_open = flag_set("PUPSHADE_MENU_OPEN");
   if (const char* fx = std::getenv("PUPSHADE_FX"); fx != nullptr) {
     const std::string_view list(fx);
+    std::vector<settings::FxEntry> chain;
     size_t start = 0;
     while (start <= list.size()) {
       const size_t end = std::min(list.find(':', start), list.size());
-      if (end > start) config.fx_files.emplace_back(list.substr(start, end - start));
+      if (end > start) chain.push_back({std::string(list.substr(start, end - start)), "", true});
       start = end + 1;
     }
+    s.fx.chain = std::move(chain);
+    s.fx.preset.clear();
   }
   return config;
 }
