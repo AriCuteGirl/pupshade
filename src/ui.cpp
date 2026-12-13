@@ -1030,6 +1030,57 @@ void effects_tab(const Theme& theme, MenuModel& model) {
 }
 
 // ---------------------------------------------------------------------------
+// Compare: a draggable line over the game; the shader draws the line itself,
+// this adds the grip and the labels while the menu is open.
+
+void compare_overlay(const Theme& theme, MenuModel& model) {
+  const ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 display = io.DisplaySize;
+  ImGui::SetNextWindowPos({0, 0});
+  ImGui::SetNextWindowSize(display);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav |
+                                      ImGuiWindowFlags_NoFocusOnAppearing;
+  ImGui::Begin("##compare", nullptr, kFlags);
+  const float x = model.compare_split * display.x;
+  const ImVec2 grip{x, display.y * 0.5f};
+  const float radius = theme.px(18.0f);
+  const bool near = ImGui::IsWindowHovered() && std::abs(io.MousePos.x - x) <= radius;
+  if (near && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) model.compare_dragging = true;
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) model.compare_dragging = false;
+  if (model.compare_dragging) model.compare_split = std::clamp(io.MousePos.x / display.x, 0.02f, 0.98f);
+  if (near || model.compare_dragging) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const bool hot = near || model.compare_dragging;
+  draw->AddCircleFilled({grip.x, grip.y + theme.px(2.0f)}, radius, theme.u32(with_alpha(theme.shadow, 0.5f)));
+  draw->AddCircleFilled(grip, radius, theme.u32(hot ? theme.accent : theme.popup));
+  draw->AddCircle(grip, radius, IM_COL32(255, 255, 255, 230), 0, theme.px(2.0f));
+  const ImU32 ink = hot ? theme.u32(theme.on_accent) : theme.u32(theme.text);
+  draw_icon(theme, draw, Icon::Chevron, {grip.x - theme.px(6.5f), grip.y}, theme.px(15.0f), ink, 2.0f);
+  draw_icon(theme, draw, Icon::Chevron, {grip.x + theme.px(6.5f), grip.y}, theme.px(15.0f), ink);
+
+  // Which side is which, near the bottom so the menu window never covers them.
+  ImGui::PushFont(model.semibold, theme.px(theme.font_small));
+  const float label_y = display.y - theme.px(56.0f);
+  const float gap = theme.px(12.0f);
+  const ImVec2 pad{theme.px(10.0f), theme.px(4.0f)};
+  for (const bool right : {false, true}) {
+    const char* text = right ? "Effects" : "Original";
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const float w = size.x + pad.x * 2;
+    const float left = right ? x + gap : x - gap - w;
+    draw->AddRectFilled({left, label_y}, {left + w, label_y + size.y + pad.y * 2},
+                        theme.u32(right ? theme.accent : theme.popup), 999.0f);
+    draw->AddText({left + pad.x, label_y + pad.y}, right ? theme.u32(theme.on_accent) : theme.u32(theme.text),
+                  text);
+  }
+  ImGui::PopFont();
+  ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
 // HUD box editor: full screen, over the game, instead of the menu window.
 
 /// Where the mouse is over a box (screen pixels in, which part out).
@@ -1414,10 +1465,23 @@ void sidebar(const Theme& theme, MenuModel& model, float height) {
     ImGui::Dummy({0, theme.px(2.0f)});
   }
 
-  // The master switch, on every tab.
-  const float footer = theme.px(78.0f);
+  // The master switch and compare, on every tab.
+  const float footer = theme.px(124.0f);
   ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), height - footer));
   divider(theme, width);
+  const float compare_y = ImGui::GetCursorPosY();
+  ImGui::SetCursorPosY(compare_y + theme.px(4.0f));
+  ImGui::BeginGroup();
+  text_colored(theme, model.effects ? theme.text : theme.text_muted, model.semibold, theme.font_body,
+               "Compare");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small, "Split view in menu");
+  ImGui::EndGroup();
+  ImGui::SameLine(width - theme.px(46.0f));
+  ImGui::SetCursorPosY(compare_y + theme.px(8.0f));
+  ImGui::BeginDisabled(!model.effects);
+  paw_switch(theme, "##compare", &model.compare);
+  ImGui::EndDisabled();
+  ImGui::SetCursorPosY(compare_y + theme.px(46.0f));
   const float y = ImGui::GetCursorPosY();
   ImGui::SetCursorPosY(y + theme.px(4.0f));
   ImGui::BeginGroup();
@@ -1539,6 +1603,7 @@ void draw_menu(const Theme& theme, MenuModel& model) {
     draw_cursor(theme, model);
     return;
   }
+  if (model.compare && model.effects) compare_overlay(theme, model);
   if (ImGui::Begin("PupShade", nullptr, kFlags)) {
     title_bar(theme, model);
     const float body = height - ImGui::GetCursorPosY() - theme.px(theme.space_m);

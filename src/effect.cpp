@@ -682,6 +682,8 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
         out[3] = box.bottom;
       }
     }
+    // Compare only while the menu is open: it is for tuning, not for playing.
+    if (state.menu_open && runtime.compare.load()) params.split = runtime.compare_split.load();
     record_effect(frame, params, state, depth);
   }
   if (menu) {

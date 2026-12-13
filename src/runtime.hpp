@@ -56,6 +56,9 @@ class Runtime {
 
   /// Live settings, written by the menu and read when recording a frame.
   std::atomic<bool> clarity{false};
+  /// Split-screen compare while the menu is open; not saved.
+  std::atomic<bool> compare{false};
+  std::atomic<float> compare_split{0.5f};
   std::atomic<float> sharpen{0.0f};
   std::atomic<float> vibrance{0.0f};
   std::atomic<bool> effects_enabled{true};

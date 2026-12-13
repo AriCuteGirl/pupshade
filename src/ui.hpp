@@ -138,6 +138,10 @@ struct MenuModel {
   settings::DepthSettings depth;
   /// Boxes effects skip; the owner applies changes.
   settings::HudSettings hud;
+  /// Split-screen compare: the game's own picture left of the line.
+  bool compare = false;
+  float compare_split = 0.5f;
+  bool compare_dragging = false;
   /// The full-screen box editor replaces the menu window while true.
   bool hud_editing = false;
   /// A box being drawn, moved or resized in the editor.

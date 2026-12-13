@@ -274,6 +274,8 @@ bool Overlay::build(const FrameState& frame) {
   model.engine = runtime.engine();
   model.fps = runtime.fps();
   model.effects = runtime.effects_enabled.load();
+  model.compare = runtime.compare.load();
+  model.compare_split = runtime.compare_split.load();
   model.clarity = runtime.clarity.load();
   model.depth = runtime.depth_settings();
   // Mid-drag the model holds boxes the runtime may not (a box just started).
@@ -302,6 +304,8 @@ bool Overlay::build(const FrameState& frame) {
   ui::draw_menu(theme_, model);
   ImGui::Render();
 
+  runtime.compare = model.compare && !model.hud_editing;
+  runtime.compare_split = model.compare_split;
   if (model.effects != runtime.effects_enabled.load()) {
     runtime.effects_enabled = model.effects;
     log::info("effects {} (menu)", model.effects ? "on" : "off");
