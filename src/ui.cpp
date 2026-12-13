@@ -1672,6 +1672,18 @@ void add_node(const Theme& theme, MenuModel& model, const maker::BlockDef& def, 
   const float s = std::max(theme.px(1.0f), 0.01f);
   block->pos = {(display.x * 0.4f - model.nodes.pan.x) / s, (display.y * 0.5f - model.nodes.pan.y) / s};
   maker::Block* selected = find_node(graph, model.nodes.selected);
+  if (selected == nullptr) {
+    // Nothing selected: follow the end of the line, the node the screen shows.
+    for (const maker::Block& b : graph.blocks) {
+      if (b.type != maker::kOutputType) continue;
+      selected = b.inputs.empty() ? nullptr : find_node(graph, b.inputs[0]);
+      if (selected == nullptr) {
+        for (maker::Block& game : graph.blocks) {
+          if (game.type == maker::kGameType) selected = &game;
+        }
+      }
+    }
+  }
   const std::optional<maker::PortKind> selected_out =
       selected != nullptr ? maker::output_kind(*selected) : std::nullopt;
   if (selected_out && !def.inputs.empty() && def.inputs[0].kind == *selected_out) {
