@@ -331,8 +331,8 @@ void apply_style(const Theme& theme) {
 namespace {
 
 /// Our own pointer: games hide the system cursor, and ImGui's built-in one is
-/// a tiny bitmap. A soft-shadowed white arrow with a pink edge, scaled with
-/// the menu.
+/// a tiny bitmap. A soft-shadowed pink arrow with a white rim, scaled with the
+/// menu.
 void draw_cursor(const Theme& theme) {
   const ImVec2 mouse = ImGui::GetIO().MousePos;
   if (!ImGui::IsMousePosValid(&mouse)) return;
@@ -349,8 +349,9 @@ void draw_cursor(const Theme& theme) {
   const int count = static_cast<int>(std::size(kArrow));
   // Concave outline, so the filled variant that handles it.
   draw->AddConcavePolyFilled(shadow, count, theme.u32(with_alpha(theme.shadow, 0.45f)));
-  draw->AddConcavePolyFilled(points, count, IM_COL32(255, 255, 255, 255));
-  draw->AddPolyline(points, count, theme.u32(theme.accent_active), theme.px(1.25f), ImDrawFlags_Closed);
+  // Pink body, crisp white rim: readable on dark and bright scenes alike.
+  draw->AddConcavePolyFilled(points, count, theme.u32(theme.accent));
+  draw->AddPolyline(points, count, IM_COL32(255, 255, 255, 235), theme.px(1.25f), ImDrawFlags_Closed);
 }
 
 }  // namespace
