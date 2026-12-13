@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 
+#include "input_filter.hpp"
 #include "log.hpp"
 
 namespace pupshade {
@@ -58,7 +59,11 @@ FrameState Runtime::begin_frame() {
       log::info("effects {}", effects_enabled.load() ? "on" : "off");
     }
     // Keep game input out of the menu while it is open.
-    input_->grab(menu_open.load());
+    const bool open = menu_open.load();
+    // Under Wine the game may already own the X grab; the filter covers that.
+    if (open) input_filter::install();
+    input_filter::set_blocking(open);
+    input_->grab(open);
   }
   frame.menu_open = menu_open.load();
   frame.effects = effects_enabled.load();

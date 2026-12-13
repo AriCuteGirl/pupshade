@@ -20,6 +20,12 @@
   open/close animation, gamepad navigation.
 
 ## Gotchas
+- Under Wine the game can own the X pointer grab (ClipCursor), so our XGrabPointer fails.
+  input_filter rebinds winex11.so's XCheckIfEvent/XWarpPointer/XQueryPointer GOT slots
+  (owner approved 2026-12-13): drops presses/motion, keeps releases (no stuck keys),
+  blocks warps, freezes the game's cursor. Off with anti-cheat modules loaded or
+  PUPSHADE_INPUT_FILTER=0. Tested on Xvfb with a fake winex11.so (64/32-bit, lazy and
+  full RELRO); not yet in a real Proton game.
 - Loader 1.3.275 ignores VK_IMPLICIT_LAYER_PATH; tests use a private XDG_DATA_HOME instead.
 - VK_NULL_HANDLE is `0ULL` on 32-bit: never pass it where a dispatchable handle type is deduced.
 - GCC warns on designated initializers that skip members; tests pass -Wno-missing-field-initializers.

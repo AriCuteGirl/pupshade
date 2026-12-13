@@ -60,10 +60,12 @@ reads layers from `~/.local/share/vulkan/implicit_layer.d`.
 | `PUPSHADE_TOGGLE_KEY=End` | Effects on/off key |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
 | `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
+| `PUPSHADE_INPUT_FILTER=0` | Don't hide input from Proton games while the menu is open |
 
 In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or Home closes it.
 While it is open the menu takes the keyboard and mouse, so the game does not see
-them. Slider changes apply live; saving them per game arrives in M3.
+them. Under Proton this works by filtering Wine's X11 input inside the game process
+(off automatically when an EasyAntiCheat or BattlEye module is loaded). Slider changes apply live; saving them per game arrives in M3.
 
 Keys and the pointer are read from the game's X server (XWayland or gamescope).
 With a pure Wayland window (`PROTON_ENABLE_WAYLAND=1`) there are no hotkeys or menu
@@ -109,6 +111,7 @@ src/fonts.*         Inter, embedded into the library at build time
 src/shaders/        GLSL sources, compiled to SPIR-V at build time
 src/runtime.*       Process-wide state: config, hotkeys, live settings, frame timing
 src/input.*         Keyboard and pointer via libX11, loaded at runtime
+src/input_filter.*  Hides input from Wine while the menu is open (winex11 import hooks)
 src/config.*        Settings from the environment
 src/process.*       Process identity (game exe under Proton)
 src/dispatch.*      Per-instance and per-device state, keyed by dispatch handle
@@ -135,7 +138,8 @@ assets/fonts/       Inter (SIL OFL 1.1)
 ## Anti-cheat
 
 Don't enable PupShade in online games with anti-cheat (EasyAntiCheat, BattlEye)
-unless the game explicitly allows post-processing tools. A later milestone will
+unless the game explicitly allows post-processing tools. The menu's input filter
+already turns itself off when it sees an anti-cheat module. A later milestone will
 switch it off automatically in those games.
 
 ## License
