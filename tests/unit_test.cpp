@@ -2,14 +2,17 @@
 
 #include <unistd.h>
 
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string_view>
+#include <vector>
 
 #include "config.hpp"
+#include "cursor_theme.hpp"
 #include "fx_catalog.hpp"
 #include "fx_compiler.hpp"
 #include "fx_uniforms.hpp"
@@ -207,7 +210,8 @@ void test_fx_two_pass() {
   expect(!effect.uses_depth, "two_pass.fx does not use depth");
   expect(effect.module.techniques.size() == 1, "one technique");
   expect(effect.module.techniques[0].passes.size() == 2, "two passes");
-  expect(effect.module.techniques[0].passes[0].render_target_names[0] == "V__HalfTex", "pass 1 renders to HalfTex");
+  expect(effect.module.techniques[0].passes[0].render_target_names[0] == "V__HalfTex",
+         "pass 1 renders to HalfTex");
   expect(effect.module.uniforms.size() == 3, "three uniforms");
   bool found_half = false;
   for (const reshadefx::texture& texture : effect.module.textures) {
@@ -242,9 +246,10 @@ void test_fx_depth_and_errors() {
 
   fx::CompileOptions with_macro = fx_options();
   with_macro.macros = {{"FORCE_FAIL", "1"}};
-  const fx::CompileResult macro = fx::compile_source("#if FORCE_FAIL\n#error \"user macro\"\n#endif\n",
-                                                     "inline.fx", with_macro);
-  expect(!macro.effect && macro.errors.find("user macro") != std::string::npos, "user macros reach the source");
+  const fx::CompileResult macro =
+      fx::compile_source("#if FORCE_FAIL\n#error \"user macro\"\n#endif\n", "inline.fx", with_macro);
+  expect(!macro.effect && macro.errors.find("user macro") != std::string::npos,
+         "user macros reach the source");
 }
 
 void test_fx_uniforms() {
@@ -269,17 +274,20 @@ void test_fx_uniforms() {
          "all uniforms are listed");
   if (failures > 0) return;
   const auto& infos = u.infos();
-  expect(infos[mode].ui == fx::UiType::kCombo && infos[mode].items.size() == 3 && infos[mode].items[2] == "Hard",
-         "combo items are split");
+  expect(
+      infos[mode].ui == fx::UiType::kCombo && infos[mode].items.size() == 3 && infos[mode].items[2] == "Hard",
+      "combo items are split");
   expect(u.get(mode) == std::vector<float>{2.0f}, "int default");
-  expect(infos[enabled].ui == fx::UiType::kCheckbox && infos[enabled].label == "Enable", "bool is a checkbox");
+  expect(infos[enabled].ui == fx::UiType::kCheckbox && infos[enabled].label == "Enable",
+         "bool is a checkbox");
   expect(u.get(enabled) == std::vector<float>{1.0f}, "bool default");
   const float quarter = 0.25f;
   expect(infos[offset].ui_step == 0.01f || infos[offset].ui_step > 0.0f, "ui_step read");
   expect(u.get(offset).size() == 2 && u.get(offset)[0] == quarter, "vector default");
   expect(u.get(weights) == std::vector<float>{1.0f, 2.0f, 3.0f}, "array default survives 16-byte stride");
   expect(u.get(mat).size() == 9 && u.get(mat)[4] == 5.0f && u.get(mat)[8] == 9.0f, "matrix default");
-  expect(!infos[frames].editable() && !infos[hidden].editable() && infos[offset].editable(), "editable flags");
+  expect(!infos[frames].editable() && !infos[hidden].editable() && infos[offset].editable(),
+         "editable flags");
 
   const float new_offset[] = {0.75f, 0.5f};
   u.set(offset, new_offset);
@@ -322,7 +330,8 @@ void test_fx_settings() {
   expect(parsed.error.empty(), "fx table parses");
   const auto& fx = parsed.settings.fx;
   expect(fx.preset == "Cozy", "preset name read");
-  expect(fx.chain && fx.chain->size() == 2 && (*fx.chain)[1] == FxEntry{"SMAA.fx", "SMAA", false}, "chain read");
+  expect(fx.chain && fx.chain->size() == 2 && (*fx.chain)[1] == FxEntry{"SMAA.fx", "SMAA", false},
+         "chain read");
   const auto& values = fx.values.at("SweetFX/Vibrance.fx");
   expect(values.at("Vibrance") == std::vector<float>{0.25f}, "scalar value");
   expect(values.at("VibranceRGBBalance") == std::vector<float>{1.0f, 0.5f, 2.0f}, "list value");
@@ -339,8 +348,10 @@ void test_fx_settings() {
              layered.settings.fx.values.at("SweetFX/Vibrance.fx").count("Enabled") == 1,
          "values merge key by key");
 
-  auto bad = parse("[fx]\nchain = [ { technique = \"x\" } ]\n[fx.values.\"a.fx\"]\nY = \"no\"\nZ = nan\n", base);
-  expect(!bad.error.empty() && bad.settings.fx.chain && bad.settings.fx.chain->empty(), "entry without file refused");
+  auto bad =
+      parse("[fx]\nchain = [ { technique = \"x\" } ]\n[fx.values.\"a.fx\"]\nY = \"no\"\nZ = nan\n", base);
+  expect(!bad.error.empty() && bad.settings.fx.chain && bad.settings.fx.chain->empty(),
+         "entry without file refused");
   expect(bad.settings.fx.values["a.fx"].empty(), "text and NaN values refused");
 
   expect(!pupshade::settings::preset_path("../../etc").has_value() ||
@@ -398,6 +409,68 @@ void test_fx_presets_and_catalog() {
   fs::remove_all(dir);
 }
 
+/// A tiny Xcursor file: one `side`x`side` picture per size in `sizes`, each
+/// pixel half-transparent red (premultiplied 0x80800000), hotspot (1, 2).
+std::vector<uint8_t> make_xcursor(std::initializer_list<uint32_t> sizes, uint32_t side) {
+  std::vector<uint8_t> out;
+  const auto put = [&out](uint32_t v) {
+    for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(v >> (8 * i)));
+  };
+  out.insert(out.end(), {'X', 'c', 'u', 'r'});
+  put(16);
+  put(0x10000);
+  put(static_cast<uint32_t>(sizes.size()));
+  uint32_t position = 16 + 12 * static_cast<uint32_t>(sizes.size());
+  for (uint32_t size : sizes) {
+    put(0xfffd0002);
+    put(size);
+    put(position);
+    position += 36 + side * side * 4;
+  }
+  for (uint32_t size : sizes) {
+    for (uint32_t v : {36u, 0xfffd0002u, size, 1u, side, side, 1u, 2u, 0u}) put(v);
+    for (uint32_t i = 0; i < side * side; ++i) put(0x80800000u);
+  }
+  return out;
+}
+
+void test_cursor_theme() {
+  namespace fs = std::filesystem;
+  namespace ct = pupshade::cursor_theme;
+  const auto file = make_xcursor({24, 32}, 4);
+  const auto image = ct::parse_xcursor(file, 30);
+  expect(image && image->nominal_size == 32 && image->width == 4 && image->hot_x == 1 && image->hot_y == 2,
+         "xcursor: picks the nearest size");
+  expect(image && image->rgba[0] == 255 && image->rgba[1] == 0 && image->rgba[3] == 0x80,
+         "xcursor: un-premultiplies to straight alpha");
+  expect(!ct::parse_xcursor(std::span(file).first(file.size() - 1), 32), "xcursor: truncated file rejected");
+  auto bad = file;
+  bad[0] = 'Y';
+  expect(!ct::parse_xcursor(bad, 24), "xcursor: wrong magic rejected");
+  auto huge = make_xcursor({24}, 4);
+  huge[16 + 12 + 16] = 0x00;  // width = 4 -> 0x10000 (byte 2 set below)
+  huge[16 + 12 + 18] = 0x01;
+  expect(!ct::parse_xcursor(huge, 24), "xcursor: oversized picture rejected");
+
+  // A theme that has no arrow of its own inherits it.
+  const fs::path dir = fs::temp_directory_path() / ("pupshade-cursor-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir / "Pink");
+  fs::create_directories(dir / "Base/cursors");
+  std::ofstream(dir / "Pink/index.theme") << "[Icon Theme]\nName=Pink\nInherits=Missing, Base\n";
+  std::ofstream(dir / "Base/cursors/left_ptr", std::ios::binary)
+      .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+  const ct::Sources sources{.theme = "Pink", .size = 24, .icon_dirs = {dir}};
+  static constexpr const char* kArrow[] = {"default", "left_ptr"};
+  const auto arrow = ct::load(sources, kArrow, 24);
+  expect(arrow && arrow->nominal_size == 24, "cursor theme: follows Inherits");
+  static constexpr const char* kHand[] = {"pointer"};
+  expect(!ct::load(sources, kHand, 24), "cursor theme: missing shape is nullopt");
+  const ct::Sources escape{.theme = "../Base", .size = 24, .icon_dirs = {dir / "Pink"}};
+  expect(!ct::load(escape, kArrow, 24), "cursor theme: names with a path are not followed");
+  fs::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -414,6 +487,7 @@ int main() {
   test_fx_uniforms();
   test_fx_settings();
   test_fx_presets_and_catalog();
+  test_cursor_theme();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }

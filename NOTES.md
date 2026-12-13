@@ -106,6 +106,10 @@
 - Menu preview for screenshots: an Xlib + Vulkan test app on Xvfb (not in the repo).
 - xdotool clicks on Xvfb need mousedown, sleep 0.3, mouseup: input is polled per frame and
   lavapipe frames are slow. Same for typed keys (keydown, sleep 0.12, keyup).
+- Menu cursor = desktop theme (owner asked, 2026-12-13): src/cursor_theme parses Xcursor
+  files (XCURSOR_THEME / kcminputrc / default index.theme, Inherits=, /run/host/usr under
+  pressure-vessel); arrow, hand, text, move as ImGui user textures. Built-in pink arrow if
+  none found.
 - gamescope without -w/-h: X screen 1280x720 but the game window can be 1080p; the X
   pointer stops at the screen edge, so input maps the pointer over min(window, screen).
 - ReShade.fxh declares a depth texture for every shader: "needs depth" = a pass samples it.

@@ -1163,9 +1163,21 @@ namespace {
 /// Our own pointer: games hide the system cursor, and ImGui's built-in one is
 /// a tiny bitmap. A soft-shadowed pink arrow with a white rim, scaled with the
 /// menu.
-void draw_cursor(const Theme& theme) {
+void draw_cursor(const Theme& theme, const MenuModel& model) {
   const ImVec2 mouse = ImGui::GetIO().MousePos;
   if (!ImGui::IsMousePosValid(&mouse)) return;
+  // The desktop's own cursors, so the menu feels like the rest of the system.
+  const ImGuiMouseCursor shape = ImGui::GetMouseCursor();
+  const bool known =
+      shape >= 0 && shape < ImGuiMouseCursor_COUNT && model.cursors[static_cast<size_t>(shape)];
+  const auto& picture =
+      known ? model.cursors[static_cast<size_t>(shape)] : model.cursors[ImGuiMouseCursor_Arrow];
+  if (picture) {
+    const ImVec2 top_left{std::round(mouse.x - picture->hot.x), std::round(mouse.y - picture->hot.y)};
+    ImGui::GetForegroundDrawList()->AddImage(picture->texture, top_left,
+                                             {top_left.x + picture->size.x, top_left.y + picture->size.y});
+    return;
+  }
   // Arrow outline in units of 1px at scale 1, tip at the origin.
   static constexpr ImVec2 kArrow[] = {{0, 0},      {0, 17},    {4.5f, 13}, {7.5f, 19.5f},
                                       {10.5f, 18}, {7.5f, 12}, {13, 12}};
@@ -1253,7 +1265,7 @@ void draw_menu(const Theme& theme, MenuModel& model) {
   }
   ImGui::End();
   ImGui::PopFont();
-  draw_cursor(theme);
+  draw_cursor(theme, model);
 }
 
 }  // namespace pupshade::ui

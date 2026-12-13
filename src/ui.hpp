@@ -76,9 +76,19 @@ enum class Hotkey : uint8_t { None, Menu, Effects };
 enum class Tab : uint8_t { Effects, Presets, Controls, Settings };
 
 /// Everything the menu shows or edits.
+/// The desktop's own arrow cursor, uploaded as a texture. Without one the
+/// menu draws its built-in pink arrow.
+struct CursorPicture {
+  ImTextureRef texture;
+  ImVec2 size;  // as drawn, in pixels
+  ImVec2 hot;   // the tip, from the top left, as drawn
+};
+
 struct MenuModel {
   ImFont* regular = nullptr;
   ImFont* semibold = nullptr;
+  /// Indexed by ImGuiMouseCursor; Arrow is the fallback for shapes not found.
+  std::array<std::optional<CursorPicture>, ImGuiMouseCursor_COUNT> cursors;
   std::string game;
   std::string engine;
   std::string version;

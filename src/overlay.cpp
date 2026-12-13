@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <mutex>
+#include <span>
+#include <utility>
 
+#include "cursor_theme.hpp"
 #include "dispatch.hpp"
 #include "fonts.hpp"
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
+#include "imgui_internal.h"
 #include "log.hpp"
 #include "runtime.hpp"
 
@@ -160,6 +165,7 @@ std::unique_ptr<Overlay> Overlay::create(DeviceData& device, VkQueue queue, uint
     return nullptr;
   }
   overlay->backend_ready_ = true;
+  overlay->load_cursor();
 
   ui::MenuModel& model = overlay->model_;
   model.version = "v" PUPSHADE_VERSION;
@@ -172,11 +178,51 @@ std::unique_ptr<Overlay> Overlay::create(DeviceData& device, VkQueue queue, uint
   return overlay;
 }
 
+void Overlay::load_cursor() {
+  const cursor_theme::Sources sources = cursor_theme::from_environment();
+  // The desktop size is for the desktop's resolution; the menu scales with the game's.
+  const float wanted = static_cast<float>(sources.size) * theme_.scale;
+  // Freedesktop names first, then the old X11 ones older themes still use.
+  static constexpr const char* kArrow[] = {"default", "left_ptr", "arrow"};
+  static constexpr const char* kHand[] = {"pointer", "hand2", "hand1"};
+  static constexpr const char* kText[] = {"text", "xterm", "ibeam"};
+  static constexpr const char* kMove[] = {"move", "fleur", "all-scroll"};
+  const std::pair<ImGuiMouseCursor, std::span<const char* const>> shapes[] = {
+      {ImGuiMouseCursor_Arrow, kArrow},
+      {ImGuiMouseCursor_Hand, kHand},
+      {ImGuiMouseCursor_TextInput, kText},
+      {ImGuiMouseCursor_ResizeAll, kMove},
+  };
+  for (const auto& [shape, names] : shapes) {
+    const auto image = cursor_theme::load(sources, names, static_cast<uint32_t>(std::lround(wanted)));
+    if (!image) {
+      if (shape == ImGuiMouseCursor_Arrow) break;  // no theme: keep the built-in arrow everywhere
+      continue;
+    }
+    auto texture = std::make_unique<ImTextureData>();
+    texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width), static_cast<int>(image->height));
+    std::memcpy(texture->GetPixels(), image->rgba.data(), image->rgba.size());
+    texture->UseColors = true;
+    ImGui::RegisterUserTexture(texture.get());
+    const float ratio = wanted / static_cast<float>(image->nominal_size);
+    model_.cursors[static_cast<size_t>(shape)] = ui::CursorPicture{
+        .texture = texture->GetTexRef(),
+        .size = {static_cast<float>(image->width) * ratio, static_cast<float>(image->height) * ratio},
+        .hot = {static_cast<float>(image->hot_x) * ratio, static_cast<float>(image->hot_y) * ratio},
+    };
+    cursor_textures_.push_back(std::move(texture));
+  }
+  if (model_.cursors[ImGuiMouseCursor_Arrow]) {
+    log::info("menu cursor: theme '{}', {} px", sources.theme, std::lround(wanted));
+  }
+}
+
 Overlay::~Overlay() {
   std::lock_guard lock(imgui_mutex());
   if (context_ != nullptr) {
     ImGui::SetCurrentContext(context_);
-    if (backend_ready_) ImGui_ImplVulkan_Shutdown();
+    if (backend_ready_) ImGui_ImplVulkan_Shutdown();  // frees every texture, ours too
+    for (auto& texture : cursor_textures_) ImGui::UnregisterUserTexture(texture.get());
     ImGui::DestroyContext(context_);
   }
   if (render_pass_ != VK_NULL_HANDLE) device_.vk.DestroyRenderPass(device_.device, render_pass_, nullptr);

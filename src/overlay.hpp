@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "ui.hpp"
 
@@ -60,10 +61,13 @@ class Overlay {
   VkRenderPass render_pass_ = VK_NULL_HANDLE;
   ImGuiContext* context_ = nullptr;
   bool backend_ready_ = false;
+  std::vector<std::unique_ptr<ImTextureData>> cursor_textures_;  // registered with ImGui while they live
   ui::Theme theme_;
   ui::MenuModel model_;
   std::optional<ui::Tab> presets_listed_for_;  // refresh the preset list when the tab opens
 
+  /// Uploads the desktop's cursor for the menu, if one is found.
+  void load_cursor();
   /// Copies FX state into the model before drawing, and applies its edits after.
   void fill_fx(Runtime& runtime);
   void apply_fx(Runtime& runtime);

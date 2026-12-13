@@ -187,6 +187,7 @@ src/ui.*            Menu design: theme tokens, widgets, layout
 src/fonts.*         Inter, embedded into the library at build time
 src/fx_compiler.*   ReShade FX (.fx) to SPIR-V, via the vendored ReShadeFX compiler
 src/fx_uniforms.*   FX uniform block: UI annotations, user values, timer/frame/mouse sources
+src/cursor_theme.*  Reads the desktop's Xcursor theme for the menu's pointer
 src/fx_catalog.*    Shader folders, file names, the effect state the menu shows
 src/fx_runtime.*    FX on the GPU: textures, passes, the effect chain, background loading
 src/shaders/        GLSL sources, compiled to SPIR-V at build time
