@@ -112,4 +112,4 @@ None yet: M0 does not change the image.
 
 ## License
 
-Not chosen yet.
+[MIT](LICENSE)

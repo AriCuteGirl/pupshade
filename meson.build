@@ -2,6 +2,8 @@ project(
   'pupshade',
   'cpp',
   version: '0.0.1',
+  license: 'MIT',
+  license_files: 'LICENSE',
   meson_version: '>=1.0',
   default_options: [
     'cpp_std=c++20',

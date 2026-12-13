@@ -18,4 +18,3 @@
 - Static libstdc++ built on a new distro pulls new glibc symbols (2.38 here). Fine for local
   builds (pressure-vessel uses the newer host glibc); release builds should use the Steam
   Runtime SDK image.
-- License not chosen yet.
