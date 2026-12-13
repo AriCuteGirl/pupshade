@@ -180,7 +180,7 @@ assets/fonts/       Inter (SIL OFL 1.1)
 1. **M0** Pass-through layer, 64 and 32-bit, packaging path. *(done)*
 2. **M1** One built-in effect pass, hotkey toggle. *(done)*
 3. **M2** In-game menu (Dear ImGui), mouse and keyboard. *(done)*
-4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(in progress)*
+4. **M3** Per-game TOML config, hot reload, errors in the menu, key rebinding. *(done)*
 5. **M4** ReShade FX effects.
 6. **M5** Depth buffer access (flagged), anti-cheat guard.
 7. **M6** Design polish: themes, presets, split-screen compare.

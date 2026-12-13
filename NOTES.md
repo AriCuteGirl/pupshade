@@ -13,14 +13,16 @@
   Home opens, clicking the switch turns effects off, End on, Esc closes.
 - M2 verified in Dying Light (owner, 2026-12-13): menu, drag, Delete toggle; with the
   dinput8 helper the game ignores mouse/keys while the menu is open and recovers on close.
-- M3 in progress: per-game TOML settings (toml++ vendored, owner approved), autosave 1 s
+- M3 done, verified in Dying Light by the owner 2026-12-13 (rebind + settings kept after restart).
+  Per-game TOML settings (toml++ vendored, owner approved), autosave 1 s
   after the last change, hot reload (stat every 1 s), errors as a pink banner, Controls
   card with click-to-rebind (combos, Esc cancels, conflict notice). Verified on Xvfb:
   rebind to Ctrl+F9 saved; F9 alone ignored, Ctrl+F9 closes; bad file shows banner,
   fixed file clears it. Unit tests cover parse/save/reload on 64 and 32-bit.
 
 ## Next
-- Owner: test M3 in Dying Light (rebind, restart keeps sliders, edit file live).
+- Next milestone: M4 ReShade FX (vendored ReShadeFX compiler), menu grows tabs/effect list.
+- Plan doc still needs: key rebinding (done in M3), anti-cheat safe mode (M5).
 - M5 idea (owner interested): anti-cheat safe mode (no helper, no input filter, no depth
   online, badge in menu). Helper must not be used in EAC games (e.g. DBD).
 - Polish ideas: real backdrop blur behind the glass (we already copy the frame),
