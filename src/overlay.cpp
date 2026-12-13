@@ -267,6 +267,7 @@ bool Overlay::build(const FrameState& frame) {
   model.engine = runtime.engine();
   model.fps = runtime.fps();
   model.effects = runtime.effects_enabled.load();
+  model.clarity = runtime.clarity.load();
   model.sharpen = runtime.sharpen.load();
   model.vibrance = runtime.vibrance.load();
   model.close_requested = false;
@@ -290,6 +291,7 @@ bool Overlay::build(const FrameState& frame) {
     runtime.effects_enabled = model.effects;
     log::info("effects {} (menu)", model.effects ? "on" : "off");
   }
+  runtime.clarity = model.clarity;
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;

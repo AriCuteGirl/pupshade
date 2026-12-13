@@ -127,6 +127,9 @@ void test_settings_parse() {
   expect(parsed.settings.effects_key == base.effects_key, "missing key keeps base");
   expect(!parsed.settings.effects, "effects read");
 
+  expect(!base.clarity, "clarity is off by default");
+  parsed = parse("[clarity]\nenabled = true\n", base);
+  expect(parsed.error.empty() && parsed.settings.clarity, "clarity enabled read");
   parsed = parse("[clarity]\nsharpen = 1\n", base);
   expect(parsed.error.empty() && parsed.settings.sharpen == 1.0f, "integer accepted as number");
 

@@ -55,6 +55,9 @@ Config Config::from_environment(const settings::Settings& base) {
   s = base;
   read_float("PUPSHADE_SHARPEN", 0.0f, 1.0f, s.sharpen);
   read_float("PUPSHADE_VIBRANCE", -1.0f, 1.0f, s.vibrance);
+  // Asking for Clarity values means wanting Clarity.
+  if (std::getenv("PUPSHADE_SHARPEN") != nullptr || std::getenv("PUPSHADE_VIBRANCE") != nullptr)
+    s.clarity = true;
   read_binding("PUPSHADE_MENU_KEY", s.menu_key);
   read_binding("PUPSHADE_TOGGLE_KEY", s.effects_key);
   if (s.menu_key == s.effects_key) {

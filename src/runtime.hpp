@@ -55,6 +55,7 @@ class Runtime {
   std::string settings_error() const;
 
   /// Live settings, written by the menu and read when recording a frame.
+  std::atomic<bool> clarity{false};
   std::atomic<float> sharpen{0.0f};
   std::atomic<float> vibrance{0.0f};
   std::atomic<bool> effects_enabled{true};

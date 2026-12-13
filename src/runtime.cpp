@@ -40,6 +40,7 @@ Runtime::Runtime() : identity_(process::current()) {
 
   config_ = Config::from_environment(from_files);
   const settings::Settings& start = config_.settings;
+  clarity = start.clarity;
   sharpen = start.sharpen;
   vibrance = start.vibrance;
   effects_enabled = start.effects;
@@ -59,7 +60,13 @@ Runtime::Runtime() : identity_(process::current()) {
 }
 
 settings::Settings Runtime::current_settings() const {
-  return {effects_enabled.load(), sharpen.load(), vibrance.load(), menu_binding_, effects_binding_, fx_};
+  return {effects_enabled.load(),
+          clarity.load(),
+          sharpen.load(),
+          vibrance.load(),
+          menu_binding_,
+          effects_binding_,
+          fx_};
 }
 
 void Runtime::report_settings_error(const settings::File& file, std::string error) {
@@ -165,6 +172,7 @@ void Runtime::apply(const settings::Settings& s) {
     ++fx_version_;
   }
   effects_enabled = s.effects;
+  clarity = s.clarity;
   sharpen = s.sharpen;
   vibrance = s.vibrance;
   for (const auto& [key, wanted, live] : {std::tuple{Key::Menu, &s.menu_key, &menu_binding_},

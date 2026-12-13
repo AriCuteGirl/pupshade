@@ -45,6 +45,8 @@ struct FxSettings {
 
 struct Settings {
   bool effects = true;
+  /// Whether the built-in Clarity pass is in use. Off until added from the menu.
+  bool clarity = false;
   /// Clarity sharpening strength, 0..1.
   float sharpen = 0.6f;
   /// Clarity vibrance, -1..1.

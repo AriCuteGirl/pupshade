@@ -197,33 +197,6 @@ void divider(const Theme& theme, float width) {
   ImGui::GetWindowDrawList()->AddLine({pos.x, y}, {pos.x + width, y}, theme.u32(theme.divider));
 }
 
-void clarity_card(const Theme& theme, MenuModel& model) {
-  Card card(theme, "##clarity_card");
-  const float left = ImGui::GetCursorPosX();
-  ImGui::BeginDisabled(!model.effects);
-  text_colored(theme, theme.text, model.semibold, theme.font_body, "Clarity");
-  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
-               "Built in, always last: sharper detail, livelier muted colours");
-  ImGui::Dummy({0, theme.px(theme.space_xs)});
-  slider_row(theme, model, "Sharpen", "##sharpen", &model.sharpen, 0.0f, 1.0f);
-  slider_row(theme, model, "Vibrance", "##vibrance", &model.vibrance, -1.0f, 1.0f);
-
-  ImGui::Dummy({0, theme.px(theme.space_xs)});
-  ImGui::PushFont(model.regular, theme.px(theme.font_small));
-  const char* reset = "Reset to defaults";
-  const float reset_width = ImGui::CalcTextSize(reset).x + ImGui::GetStyle().FramePadding.x * 2;
-  ImGui::SetCursorPosX(left + card.inner_width() - reset_width);
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-  ImGui::PushStyleColor(ImGuiCol_Text, theme.accent);
-  if (ImGui::Button(reset)) {
-    model.sharpen = model.default_sharpen;
-    model.vibrance = model.default_vibrance;
-  }
-  ImGui::PopStyleColor(2);
-  ImGui::PopFont();
-  ImGui::EndDisabled();
-}
-
 void stat(const Theme& theme, const MenuModel& model, const std::string& value, const char* label) {
   ImGui::BeginGroup();
   text_colored(theme, theme.text, model.semibold, theme.font_stat, value);
@@ -358,7 +331,7 @@ void notice_banner(const Theme& theme, const MenuModel& model, const std::string
 // Icons: one line-icon family, drawn with the same stroke, so they match the
 // paw and the title-bar dots at any scale.
 
-enum class Icon : uint8_t { Effects, Presets, Controls, Settings, Handle, Chevron, Plus, Folder };
+enum class Icon : uint8_t { Effects, Presets, Controls, Settings, Handle, Chevron, Plus, Close, Folder };
 
 void draw_icon(const Theme& theme, ImDrawList* draw, Icon icon, ImVec2 c, float size, ImU32 colour,
                float turn = 0.0f) {
@@ -428,6 +401,10 @@ void draw_icon(const Theme& theme, ImDrawList* draw, Icon icon, ImVec2 c, float 
       draw->AddLine({c.x - s * 0.6f, c.y}, {c.x + s * 0.6f, c.y}, colour, stroke);
       draw->AddLine({c.x, c.y - s * 0.6f}, {c.x, c.y + s * 0.6f}, colour, stroke);
       break;
+    case Icon::Close:
+      draw->AddLine({c.x - s * 0.45f, c.y - s * 0.45f}, {c.x + s * 0.45f, c.y + s * 0.45f}, colour, stroke);
+      draw->AddLine({c.x - s * 0.45f, c.y + s * 0.45f}, {c.x + s * 0.45f, c.y - s * 0.45f}, colour, stroke);
+      break;
     case Icon::Folder: {
       const ImVec2 pts[] = {{c.x - s, c.y - s * 0.6f},         {c.x - s * 0.3f, c.y - s * 0.6f},
                             {c.x - s * 0.1f, c.y - s * 0.35f}, {c.x + s, c.y - s * 0.35f},
@@ -450,6 +427,28 @@ void chip(const Theme& theme, const MenuModel& model, const std::string& text, c
   draw->AddRectFilled(pos, {pos.x + size.x + pad.x * 2, pos.y + size.y + pad.y * 2}, theme.u32(fill), 999.0f);
   draw->AddText({pos.x + pad.x, pos.y + pad.y}, theme.u32(ink), text.c_str());
   ImGui::PopFont();
+}
+
+/// A small X that removes something. Placed at `pos`, `size` big; true when clicked.
+bool close_button(const Theme& theme, const char* id, ImVec2 pos, ImVec2 size) {
+  const ImVec2 saved = ImGui::GetCursorScreenPos();
+  ImGui::SetCursorScreenPos(pos);
+  const bool pressed = ImGui::InvisibleButton(id, size);
+  const bool hot = ImGui::IsItemHovered();
+  if (hot) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImGui::SetTooltip("Remove");
+  }
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const ImVec2 c{pos.x + size.x * 0.5f, pos.y + size.y * 0.5f};
+  const float r = theme.px(11.0f);
+  if (hot) draw->AddCircleFilled(c, r, theme.u32(theme.control));
+  if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible)
+    draw->AddCircle(c, r, theme.u32(theme.accent), 0, theme.px(1.5f));
+  draw_icon(theme, draw, Icon::Close, c, theme.px(12.0f),
+            theme.u32(hot ? theme.accent : with_alpha(theme.text_muted, 0.8f)));
+  ImGui::SetCursorScreenPos(saved);
+  return pressed;
 }
 
 /// A text-only accent button ("Reset", "Remove", "Load").
@@ -725,7 +724,8 @@ bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
   const float switch_w = theme.px(46.0f);
   ImGui::SameLine(0, theme.px(theme.space_xs));
   const ImVec2 name_pos = ImGui::GetCursorScreenPos();
-  const float name_w = width - grip_w - switch_w - theme.px(theme.space_xs + theme.space_s);
+  const float close_w = theme.px(28.0f);
+  const float name_w = width - grip_w - switch_w - close_w - theme.px(theme.space_xs + theme.space_s);
   if (ImGui::InvisibleButton("##name", {name_w, h})) model.expanded = expanded ? -1 : index;
   const bool name_hot = ImGui::IsItemHovered();
   // The whole row takes a dropped row, so it doesn't matter where on it the
@@ -806,28 +806,21 @@ bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
     entry.enabled = enabled;
     model.fx_changed = true;
   }
+  bool remove = false;
+  const ImVec2 close_pos{row_pos.x + width - switch_w - theme.px(theme.space_s) - close_w, row_pos.y};
+  if (close_button(theme, "##remove", close_pos, {close_w, h})) remove = true;
   ImGui::SetCursorScreenPos({row_pos.x, row_pos.y + h});
   ImGui::Dummy({0, 0});
 
-  bool remove = false;
   if (expanded) {
     effect_settings(theme, model, entry, file, width);
-    // One row of actions: Reset (when something changed) left, Remove right.
-    const float row_left = ImGui::GetCursorPosX() + theme.px(26.0f);
-    ImGui::SetCursorPosX(row_left);
     if (file != nullptr && file->loaded && model.values.contains(entry.file)) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + theme.px(26.0f));
       if (link_button(theme, model, "Reset to defaults")) {
         model.values.erase(entry.file);
         model.fx_changed = true;
       }
-      ImGui::SameLine();
     }
-    const char* remove_label = "Remove from list";
-    ImGui::PushFont(model.semibold, theme.px(theme.font_small));
-    const float remove_w = ImGui::CalcTextSize(remove_label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    ImGui::PopFont();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), row_left + width - theme.px(26.0f) - remove_w));
-    if (link_button(theme, model, remove_label, true)) remove = true;
   }
   ImGui::PopID();
   return remove;
@@ -863,6 +856,43 @@ bool contains_text(const std::string& haystack, const char* needle) {
          }) != haystack.end();
 }
 
+/// One row of the Add shaders list: plus icon, name, muted detail. True when clicked.
+bool add_row(const Theme& theme, const MenuModel& model, const std::string& title, const std::string& detail,
+             float width) {
+  ImGui::PushID(title.c_str());
+  ImGui::PushID(detail.c_str());
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const float h = theme.px(theme.row_height);
+  const bool pressed = ImGui::InvisibleButton("##add", {width, h});
+  const bool hot = ImGui::IsItemHovered();
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  if (hot) {
+    draw->AddRectFilled(pos, {pos.x + width, pos.y + h}, theme.u32(theme.control),
+                        theme.px(theme.radius_control));
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  }
+  if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+    draw->AddRect(pos, {pos.x + width, pos.y + h}, theme.u32(theme.accent), theme.px(theme.radius_control),
+                  theme.px(1.5f));
+  }
+  draw_icon(theme, draw, Icon::Plus, {pos.x + theme.px(14.0f), pos.y + h * 0.5f}, theme.px(12.0f),
+            theme.u32(hot ? theme.accent : theme.text_muted));
+  ImGui::PushFont(model.regular, theme.px(theme.font_body));
+  draw->AddText({pos.x + theme.px(30.0f), pos.y + (h - ImGui::GetFontSize()) * 0.5f}, theme.u32(theme.text),
+                title.c_str());
+  const float title_w = ImGui::CalcTextSize(title.c_str()).x;
+  ImGui::PopFont();
+  if (!detail.empty()) {
+    ImGui::PushFont(model.regular, theme.px(theme.font_small));
+    draw->AddText({pos.x + theme.px(38.0f) + title_w, pos.y + (h - ImGui::GetFontSize()) * 0.5f},
+                  theme.u32(theme.text_muted), detail.c_str());
+    ImGui::PopFont();
+  }
+  ImGui::PopID();
+  ImGui::PopID();
+  return pressed;
+}
+
 void add_card(const Theme& theme, MenuModel& model) {
   Card card(theme, "##add_card");
   const float width = card.inner_width();
@@ -877,6 +907,10 @@ void add_card(const Theme& theme, MenuModel& model) {
     ImGui::PopTextWrapPos();
     ImGui::Dummy({0, theme.px(theme.space_xs)});
     if (primary_button(theme, model, "Look again")) model.rescan_requested = true;
+    if (!model.clarity) {
+      ImGui::Dummy({0, theme.px(theme.space_xs)});
+      if (add_row(theme, model, "Clarity", "Built in: sharpen + vibrance", width)) model.clarity = true;
+    }
     return;
   }
   ImGui::Dummy({0, theme.px(theme.space_xs)});
@@ -885,6 +919,10 @@ void add_card(const Theme& theme, MenuModel& model) {
 
   int shown = 0;
   int hidden = 0;
+  if (!model.clarity && contains_text("Clarity", model.search.data())) {
+    ++shown;
+    if (add_row(theme, model, "Clarity", "Built in: sharpen + vibrance", width)) model.clarity = true;
+  }
   for (const std::string& name : model.catalog) {
     const bool listed = std::any_of(model.chain.begin(), model.chain.end(),
                                     [&](const settings::FxEntry& e) { return e.file == name; });
@@ -894,40 +932,11 @@ void add_card(const Theme& theme, MenuModel& model) {
       continue;
     }
     ++shown;
-    ImGui::PushID(name.c_str());
-    const ImVec2 pos = ImGui::GetCursorScreenPos();
-    const float h = theme.px(theme.row_height);
-    if (ImGui::InvisibleButton("##add", {width, h})) {
+    const std::string stem = file_stem(name);
+    if (add_row(theme, model, stem, name != stem + ".fx" ? name : std::string(), width)) {
       model.chain.push_back({name, "", true});
       model.fx_changed = true;
     }
-    const bool hot = ImGui::IsItemHovered();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    if (hot) {
-      draw->AddRectFilled(pos, {pos.x + width, pos.y + h}, theme.u32(theme.control),
-                          theme.px(theme.radius_control));
-      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    }
-    if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
-      draw->AddRect(pos, {pos.x + width, pos.y + h}, theme.u32(theme.accent), theme.px(theme.radius_control),
-                    theme.px(1.5f));
-    }
-    draw_icon(theme, draw, Icon::Plus, {pos.x + theme.px(14.0f), pos.y + h * 0.5f}, theme.px(12.0f),
-              theme.u32(hot ? theme.accent : theme.text_muted));
-    ImGui::PushFont(model.regular, theme.px(theme.font_body));
-    const std::string stem = file_stem(name);
-    const float text_h = ImGui::GetFontSize();
-    draw->AddText({pos.x + theme.px(30.0f), pos.y + (h - text_h) * 0.5f}, theme.u32(theme.text),
-                  stem.c_str());
-    const float stem_w = ImGui::CalcTextSize(stem.c_str()).x;
-    ImGui::PopFont();
-    if (name != stem + ".fx") {
-      ImGui::PushFont(model.regular, theme.px(theme.font_small));
-      draw->AddText({pos.x + theme.px(38.0f) + stem_w, pos.y + (h - ImGui::GetFontSize()) * 0.5f},
-                    theme.u32(theme.text_muted), name.c_str());
-      ImGui::PopFont();
-    }
-    ImGui::PopID();
   }
   if (shown == 0) {
     text_colored(theme, theme.text_muted, model.regular, theme.font_small,
@@ -937,6 +946,41 @@ void add_card(const Theme& theme, MenuModel& model) {
     text_colored(theme, theme.text_muted, model.regular, theme.font_small,
                  std::format("and {} more: search to narrow it down", hidden));
   }
+}
+
+void clarity_card(const Theme& theme, MenuModel& model) {
+  if (!model.clarity) return;  // added from Add shaders, like any other effect
+  Card card(theme, "##clarity_card");
+  const float left = ImGui::GetCursorPosX();
+  const ImVec2 top = ImGui::GetCursorScreenPos();
+  const float close = theme.px(28.0f);
+  if (close_button(theme, "##remove_clarity", {top.x + card.inner_width() - close, top.y - theme.px(4.0f)},
+                   {close, close})) {
+    model.clarity = false;
+  }
+  ImGui::SetCursorScreenPos(top);
+  ImGui::BeginDisabled(!model.effects);
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Clarity");
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "Built in, always last: sharper detail, livelier muted colours");
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  slider_row(theme, model, "Sharpen", "##sharpen", &model.sharpen, 0.0f, 1.0f);
+  slider_row(theme, model, "Vibrance", "##vibrance", &model.vibrance, -1.0f, 1.0f);
+
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  ImGui::PushFont(model.regular, theme.px(theme.font_small));
+  const char* reset = "Reset to defaults";
+  const float reset_width = ImGui::CalcTextSize(reset).x + ImGui::GetStyle().FramePadding.x * 2;
+  ImGui::SetCursorPosX(left + card.inner_width() - reset_width);
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_Text, theme.accent);
+  if (ImGui::Button(reset)) {
+    model.sharpen = model.default_sharpen;
+    model.vibrance = model.default_vibrance;
+  }
+  ImGui::PopStyleColor(2);
+  ImGui::PopFont();
+  ImGui::EndDisabled();
 }
 
 void effects_tab(const Theme& theme, MenuModel& model) {

@@ -628,7 +628,10 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
   if (!succeeded(vk.BeginCommandBuffer(frame.commands, &begin), "begin command buffer")) return std::nullopt;
   if (state.effects) {
     const Runtime& runtime = Runtime::get();
-    record_effect(frame, {runtime.sharpen.load(), runtime.vibrance.load()}, state);
+    // Clarity off = both at 0, which the pass leaves bit-exact (it still copies the chain out).
+    const bool clarity = runtime.clarity.load();
+    record_effect(frame, {clarity ? runtime.sharpen.load() : 0.0f, clarity ? runtime.vibrance.load() : 0.0f},
+                  state);
   }
   if (menu) {
     overlay->record(frame.commands, frame.framebuffer);

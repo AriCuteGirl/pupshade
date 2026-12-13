@@ -129,6 +129,7 @@ struct MenuModel {
 
   // Edited in place by the menu.
   bool effects = true;
+  bool clarity = false;
   float sharpen = 0.6f;
   float vibrance = 0.3f;
   bool close_requested = false;

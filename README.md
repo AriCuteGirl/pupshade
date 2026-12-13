@@ -5,7 +5,7 @@ Works with native Vulkan games and with DirectX 9 to 12 games running under Prot
 (through DXVK and VKD3D-Proton).
 
 > **Status: M4, ReShade FX shaders.** Runs ReShade `.fx` shaders (colour only for now;
-> depth comes in M5) plus the built-in *Clarity* (sharpening and vibrance). Press **Home**
+> depth comes in M5) plus the built-in *Clarity* (sharpening and vibrance; add it from **Add shaders**). Press **Home**
 > for the menu, **Delete** to toggle effects.
 > See [Roadmap](#roadmap).
 

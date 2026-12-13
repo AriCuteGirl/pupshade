@@ -84,7 +84,8 @@ class FxEffect {
   bool create_samplers(std::string& error);
   bool create_uniform_buffer(std::string& error);
   bool create_passes(const CompiledEffect& compiled, std::string& error);
-  bool create_pass(const CompiledEffect& compiled, const reshadefx::pass& info, Pass& pass, std::string& error);
+  bool create_pass(const CompiledEffect& compiled, const reshadefx::pass& info, Pass& pass,
+                   std::string& error);
   void record_init(VkCommandBuffer cmd);
   void copy_back_to_color(VkCommandBuffer cmd);
   void generate_mipmaps(VkCommandBuffer cmd, const Texture& texture);
@@ -138,7 +139,7 @@ struct LoadError {
 struct ChainStep {
   size_t effect = 0;
   size_t technique = 0;
-}; 
+};
 
 /// The swapchain's effect chain.
 class FxChain {

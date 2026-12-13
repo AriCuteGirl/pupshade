@@ -103,10 +103,18 @@ std::string toml_string(std::string_view text) {
   std::string out = "\"";
   for (const char c : text) {
     switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\n': out += "\\n"; break;
-      case '\t': out += "\\t"; break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
       default:
         if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
           out += std::format("\\u{:04X}", static_cast<unsigned char>(c));
@@ -151,8 +159,10 @@ void read_fx(const toml::node& node, FxSettings& fx, Problems& problems, std::ve
         for (const auto& [entry_key, entry_value] : *entry) {
           if (entry_key == "file") continue;
           if (entry_key == "technique") {
-            if (const auto* text = entry_value.as_string()) e.technique = text->get();
-            else problems.add(entry_value, "'technique' must be a string");
+            if (const auto* text = entry_value.as_string())
+              e.technique = text->get();
+            else
+              problems.add(entry_value, "'technique' must be a string");
           } else if (entry_key == "enabled") {
             read_bool(entry_value, "enabled", e.enabled, problems);
           } else {
@@ -185,7 +195,8 @@ void read_fx(const toml::node& node, FxSettings& fx, Problems& problems, std::ve
           auto take = [&](const toml::node& n) {
             if (const auto* b = n.as_boolean()) {
               numbers.push_back(b->get() ? 1.0f : 0.0f);
-            } else if (const std::optional<double> d = n.value<double>(); n.is_number() && d && std::isfinite(*d)) {
+            } else if (const std::optional<double> d = n.value<double>();
+                       n.is_number() && d && std::isfinite(*d)) {
               numbers.push_back(static_cast<float>(*d));
             } else {
               good = false;
@@ -197,8 +208,9 @@ void read_fx(const toml::node& node, FxSettings& fx, Problems& problems, std::ve
             take(v);
           }
           if (!good || numbers.empty() || numbers.size() > kMaxValues) {
-            problems.add(v, std::format("fx value '{}' must be a number, true/false or a list of up to {} numbers",
-                                        name.str(), kMaxValues));
+            problems.add(
+                v, std::format("fx value '{}' must be a number, true/false or a list of up to {} numbers",
+                               name.str(), kMaxValues));
             continue;
           }
           out[std::string(name.str())] = std::move(numbers);
@@ -220,8 +232,8 @@ std::string write_fx(const FxSettings& fx) {
     out += "# Drawn top to bottom. technique = \"\" means every technique in the file.\n";
     out += "chain = [\n";
     for (const FxEntry& e : *fx.chain) {
-      out += std::format("  {{ file = {}, technique = {}, enabled = {} }},\n", toml_string(e.file), toml_string(e.technique),
-                         e.enabled);
+      out += std::format("  {{ file = {}, technique = {}, enabled = {} }},\n", toml_string(e.file),
+                         toml_string(e.technique), e.enabled);
     }
     out += "]\n";
   }
@@ -336,7 +348,8 @@ Parsed parse(std::string_view text, const Settings& base) {
   Problems problems;
   Settings& s = parsed.settings;
   for (const auto& [key, value] : root) {
-    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx") parsed.unknown.emplace_back(key.str());
+    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx")
+      parsed.unknown.emplace_back(key.str());
   }
   if (const toml::node* fx = root.get("fx")) read_fx(*fx, s.fx, problems, parsed.unknown);
   read_table(root, "effects", problems, parsed.unknown, [&](std::string_view key, const toml::node& value) {
@@ -345,7 +358,9 @@ Parsed parse(std::string_view text, const Settings& base) {
     return true;
   });
   read_table(root, "clarity", problems, parsed.unknown, [&](std::string_view key, const toml::node& value) {
-    if (key == "sharpen") {
+    if (key == "enabled") {
+      read_bool(value, "enabled", s.clarity, problems);
+    } else if (key == "sharpen") {
       read_number(value, key, 0.0f, 1.0f, s.sharpen, problems);
     } else if (key == "vibrance") {
       read_number(value, key, -1.0f, 1.0f, s.vibrance, problems);
@@ -387,6 +402,7 @@ std::string serialize(const Settings& s, std::string_view game) {
       "enabled = {}\n"
       "\n"
       "[clarity]\n"
+      "enabled = {}\n"
       "sharpen = {:.3f}   # 0 to 1\n"
       "vibrance = {:.3f}  # -1 to 1\n"
       "\n"
@@ -394,7 +410,7 @@ std::string serialize(const Settings& s, std::string_view game) {
       "menu = \"{}\"\n"
       "effects = \"{}\"\n"
       "{}",
-      game, s.effects, s.sharpen, s.vibrance, keybind::to_string(s.menu_key),
+      game, s.effects, s.clarity, s.sharpen, s.vibrance, keybind::to_string(s.menu_key),
       keybind::to_string(s.effects_key), s.fx == FxSettings{} ? std::string() : "\n" + write_fx(s.fx));
 }
 

@@ -89,7 +89,8 @@ Catalog scan(const ShaderRoots& roots) {
   Catalog catalog;
   std::set<std::string> seen_names;
   std::set<std::filesystem::path> seen_dirs;
-  for (const auto& root : roots.shaders) walk(root, catalog.include_dirs, &catalog.files, seen_names, seen_dirs);
+  for (const auto& root : roots.shaders)
+    walk(root, catalog.include_dirs, &catalog.files, seen_names, seen_dirs);
   // Packs often keep textures beside their shaders, so shader folders count too.
   catalog.texture_dirs = catalog.include_dirs;
   std::set<std::filesystem::path> seen_texture_dirs;
@@ -112,7 +113,8 @@ std::optional<std::filesystem::path> Catalog::resolve(const std::string& name) c
   }
   const std::filesystem::path path(name);
   std::error_code ec;
-  if (path.is_absolute() && lower(path.extension().string()) == ".fx" && std::filesystem::is_regular_file(path, ec)) {
+  if (path.is_absolute() && lower(path.extension().string()) == ".fx" &&
+      std::filesystem::is_regular_file(path, ec)) {
     return path;
   }
   return std::nullopt;

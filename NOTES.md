@@ -110,6 +110,9 @@
   files (XCURSOR_THEME / kcminputrc / default index.theme, Inherits=, /run/host/usr under
   pressure-vessel); arrow, hand, text, move as ImGui user textures. Built-in pink arrow if
   none found.
+- Clarity is off by default (owner asked, 2026-12-13): [clarity] enabled, added from Add
+  shaders, removed with its X. Off = pass runs with 0/0 (bit-exact copy). Every chain row has
+  an X to remove it; the expanded row keeps only Reset.
 - Retro pack (owner asked, 2026-12-13): shaders/PupShade/{PS1,N64,Blocky,Handheld}.fx +
   Retro.fxh, self-contained (no ReShade.fxh), installed by meson to
   <datadir>/pupshade/shaders/PupShade. All compile and run on lavapipe, 0 errors.

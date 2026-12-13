@@ -5,10 +5,10 @@
 // makes the present wait for it. In helper processes (gamescope, Wine helpers)
 // or with effects off and the menu closed, presents pass straight through.
 
-#include <algorithm>
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <optional>
