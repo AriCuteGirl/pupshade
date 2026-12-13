@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain, Vulkan headers and lavapipe
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq meson ninja-build g++-multilib \
+            libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+      - name: Build and test (x86_64, with validation)
+        run: |
+          meson setup build/x86_64 -Dwerror=true
+          meson compile -C build/x86_64
+          meson test -C build/x86_64 --print-errorlogs
+      - name: Build (i386)
+        run: |
+          meson setup build/i386 --cross-file cross/i386-linux.ini --libdir lib32 -Dwerror=true
+          meson compile -C build/i386
+      - name: Exports only the loader entry point
+        run: |
+          for lib in build/x86_64/libpupshade_layer.so build/i386/libpupshade_layer.so; do
+            exported=$(nm -D --defined-only "$lib" | awk '{print $3}')
+            test "$exported" = "vkNegotiateLoaderLayerInterfaceVersion" || { echo "$lib exports: $exported"; exit 1; }
+          done

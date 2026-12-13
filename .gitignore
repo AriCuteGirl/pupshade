@@ -1,0 +1,5 @@
+/build/
+/builddir/
+/subprojects/packagecache/
+compile_commands.json
+.cache/

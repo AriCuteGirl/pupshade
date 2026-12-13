@@ -1,0 +1,44 @@
+# Unit tests run everywhere; the smoke tests need a Vulkan loader and a
+# driver with VK_EXT_headless_surface (Mesa lavapipe works in CI).
+log_test = executable('log_test', 'log_test.cpp', '../src/log.cpp',
+  include_directories: include_directories('../src'))
+test('log levels', log_test)
+
+vulkan_dep = dependency('vulkan', required: false)
+if not vulkan_dep.found() or meson.is_cross_build()
+  subdir_done()
+endif
+
+# A manifest pointing at the freshly built library. The smoke test installs it
+# into a private XDG_DATA_HOME before the loader starts, so a PupShade the user
+# installed in ~/.local is never picked up instead.
+configure_file(
+  input: '../layer/pupshade.json.in',
+  output: 'pupshade.test.json',
+  configuration: configuration_data({
+    'LAYER_NAME': layer_name,
+    'VERSION': meson.project_version(),
+    'LIBRARY_PATH': layer.full_path(),
+  }),
+)
+# Designated initializers leave unnamed members zeroed, which is what Vulkan
+# create-infos want; GCC warns about it anyway.
+smoke = executable('smoke_test', 'smoke_test.cpp', dependencies: vulkan_dep,
+  cpp_args: ['-Wno-missing-field-initializers'])
+
+here = meson.current_build_dir()
+manifest = here / 'pupshade.test.json'
+base_env = {'PUPSHADE_LOG': 'debug'}
+
+test('layer active with PUPSHADE=1', smoke,
+  args: [layer_name, manifest, here / 'active', 'active'],
+  env: base_env + {'PUPSHADE': '1', 'PUPSHADE_LOG_FILE': here / 'active' / 'pupshade.log'},
+  depends: layer, is_parallel: false)
+test('layer dormant without PUPSHADE', smoke,
+  args: [layer_name, manifest, here / 'dormant', 'dormant'],
+  env: base_env + {'PUPSHADE_LOG_FILE': here / 'dormant' / 'pupshade.log'},
+  depends: layer, is_parallel: false)
+test('DISABLE_PUPSHADE wins over PUPSHADE', smoke,
+  args: [layer_name, manifest, here / 'disabled', 'dormant'],
+  env: base_env + {'PUPSHADE': '1', 'DISABLE_PUPSHADE': '1', 'PUPSHADE_LOG_FILE': here / 'disabled' / 'pupshade.log'},
+  depends: layer, is_parallel: false)

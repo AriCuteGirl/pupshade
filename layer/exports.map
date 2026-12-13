@@ -1,0 +1,9 @@
+/* Only the loader entry point is public. Everything else, including the
+   statically linked C++ runtime, stays private so it cannot clash with the
+   game's own libraries. */
+{
+  global:
+    vkNegotiateLoaderLayerInterfaceVersion;
+  local:
+    *;
+};
