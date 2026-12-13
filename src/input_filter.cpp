@@ -6,11 +6,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -53,6 +55,14 @@ QueryPointer real_query_pointer = nullptr;
 QueryExtension real_query_extension = nullptr;
 
 std::atomic<bool> blocking{false};
+std::atomic<bool> installed_ok{false};
+
+// Diagnostics for one menu opening, logged when it closes.
+std::atomic<uint32_t> hook_calls{0};
+std::atomic<uint32_t> dropped{0};
+std::array<std::atomic<uint32_t>, 64> passed_core{};    // by core event type
+std::array<std::atomic<uint32_t>, 32> passed_xinput{};  // by XI2 evtype
+std::atomic<uint32_t> passed_other_generic{0};
 std::atomic<int> xinput_opcode{-1};  // -2 when the display has no XInput
 
 /// Pointer state seen when blocking started; what the game keeps seeing.
@@ -103,12 +113,45 @@ bool should_drop(Display* display, void* event) {
   }
 }
 
+void count_passed(Display* display, void* event) {
+  const int type = *static_cast<int*>(event);
+  if (type != kGenericEvent) {
+    if (type >= 0 && type < static_cast<int>(passed_core.size())) ++passed_core[type];
+    return;
+  }
+  const auto* generic = static_cast<GenericEvent*>(event);
+  if (generic->extension == xinput_opcode_for(display) && generic->evtype >= 0 &&
+      generic->evtype < static_cast<int>(passed_xinput.size())) {
+    ++passed_xinput[generic->evtype];
+  } else {
+    ++passed_other_generic;
+  }
+}
+
 Bool hook_check_if_event(Display* display, void* event, Predicate predicate, char* arg) {
   for (;;) {
     const Bool found = real_check_if_event(display, event, predicate, arg);
-    if (!found || !blocking.load(std::memory_order_relaxed) || !should_drop(display, event)) return found;
-    // Dropped: the event is consumed and the game never sees it.
+    if (!found || !blocking.load(std::memory_order_relaxed)) return found;
+    ++hook_calls;
+    if (!should_drop(display, event)) {
+      count_passed(display, event);
+      return found;
+    }
+    ++dropped;  // consumed: the game never sees it
   }
+}
+
+void log_and_reset_stats() {
+  std::string passed;
+  for (size_t i = 0; i < passed_core.size(); ++i) {
+    if (const uint32_t n = passed_core[i].exchange(0)) passed += std::format(" core{}={}", i, n);
+  }
+  for (size_t i = 0; i < passed_xinput.size(); ++i) {
+    if (const uint32_t n = passed_xinput[i].exchange(0)) passed += std::format(" xi{}={}", i, n);
+  }
+  if (const uint32_t n = passed_other_generic.exchange(0)) passed += std::format(" generic={}", n);
+  log::info("input filter: menu closed; {} events seen, {} dropped, passed:{}", hook_calls.exchange(0),
+            dropped.exchange(0), passed.empty() ? " none" : passed);
 }
 
 int hook_warp_pointer(Display* display, Window src, Window dst, int src_x, int src_y, unsigned width,
@@ -327,16 +370,20 @@ bool install_once() {
 
 bool install() {
   static const bool installed = install_once();
+  installed_ok = installed;
   return installed;
 }
 
 void set_blocking(bool on) {
   if (on == blocking.load()) return;
-  if (!on) {
-    std::lock_guard lock(snapshot_mutex);
-    snapshot.valid = false;
-  }
   blocking = on;
+  if (!on) {
+    {
+      std::lock_guard lock(snapshot_mutex);
+      snapshot.valid = false;
+    }
+    if (installed_ok.load()) log_and_reset_stats();
+  }
 }
 
 }  // namespace pupshade::input_filter
