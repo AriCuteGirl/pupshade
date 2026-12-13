@@ -71,6 +71,9 @@ class Runtime {
   /// How the game stores depth; changing it recompiles depth shaders (same version as FX).
   settings::DepthSettings depth_settings() const;
   void set_depth_settings(const settings::DepthSettings& depth);
+  /// Screen boxes effects leave alone (the game's HUD).
+  settings::HudSettings hud_settings() const;
+  void set_hud_settings(settings::HudSettings hud);
   /// The shader files found at start (or the last rescan).
   std::shared_ptr<const fx::Catalog> fx_catalog() const;
   void rescan_shaders();
@@ -128,6 +131,7 @@ class Runtime {
   std::string engine_;
   settings::FxSettings fx_;
   settings::DepthSettings depth_;  // under mutex_, like fx_
+  settings::HudSettings hud_;      // under mutex_
   std::atomic<uint64_t> fx_version_{1};
   std::shared_ptr<const fx::Catalog> catalog_;
   std::shared_ptr<const fx::Status> fx_status_;

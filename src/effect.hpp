@@ -21,7 +21,11 @@ class Overlay;
 struct EffectParams {
   float sharpen = 0.0f;
   float vibrance = 0.0f;
+  uint32_t box_count = 0;  // HUD boxes, see settings::HudBox
+  uint32_t unused = 0;
+  float boxes[settings::kMaxHudBoxes][4] = {};
 };
+static_assert(sizeof(EffectParams) <= 128, "Vulkan only promises 128 bytes of push constants");
 
 /// Post-processing and menu for one swapchain.
 ///

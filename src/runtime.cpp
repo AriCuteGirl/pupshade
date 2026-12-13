@@ -66,6 +66,7 @@ Runtime::Runtime() : identity_(process::current()) {
   effects_binding_ = start.effects_key;
   fx_ = start.fx;
   depth_ = start.depth;
+  hud_ = start.hud;
   rescan_shaders();
   input_ = X11Input::open(menu_binding_, effects_binding_);
   if (input_ != nullptr) {
@@ -86,7 +87,8 @@ settings::Settings Runtime::current_settings() const {
           menu_binding_,
           effects_binding_,
           fx_,
-          depth_};
+          depth_,
+          hud_};
 }
 
 void Runtime::report_settings_error(const settings::File& file, std::string error) {
@@ -191,6 +193,7 @@ void Runtime::apply(const settings::Settings& s) {
     fx_ = s.fx;
     ++fx_version_;
   }
+  hud_ = s.hud;
   if (s.depth != depth_) {
     depth_ = s.depth;
     ++fx_version_;
@@ -320,6 +323,16 @@ void Runtime::set_depth_settings(const settings::DepthSettings& depth) {
   if (depth == depth_) return;
   depth_ = depth;
   ++fx_version_;  // reloads the effects with the new macros; autosaved like FX changes
+}
+
+settings::HudSettings Runtime::hud_settings() const {
+  std::lock_guard lock(mutex_);
+  return hud_;
+}
+
+void Runtime::set_hud_settings(settings::HudSettings hud) {
+  std::lock_guard lock(mutex_);
+  hud_ = std::move(hud);  // sync_settings sees the change and autosaves it
 }
 
 std::shared_ptr<const fx::Catalog> Runtime::fx_catalog() const {

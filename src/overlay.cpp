@@ -234,6 +234,13 @@ bool Overlay::build(const FrameState& frame) {
   ImGui::SetCurrentContext(context_);
   ImGuiIO& io = ImGui::GetIO();
   io.DeltaTime = frame.delta_seconds;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last_build_ > std::chrono::milliseconds(250)) {
+    // Reopened: the menu, not a half-finished box edit.
+    model_.hud_editing = false;
+    model_.hud_drag = {};
+  }
+  last_build_ = now;
 
   const InputState& input = frame.input;
   if (input.has_pointer && input.window_width > 0 && input.window_height > 0) {
@@ -269,6 +276,8 @@ bool Overlay::build(const FrameState& frame) {
   model.effects = runtime.effects_enabled.load();
   model.clarity = runtime.clarity.load();
   model.depth = runtime.depth_settings();
+  // Mid-drag the model holds boxes the runtime may not (a box just started).
+  if (model.hud_drag.mode == ui::MenuModel::HudDrag::Mode::None) model.hud = runtime.hud_settings();
   const settings::DepthSettings depth_before = model.depth;
   model.depth_available = device_.depth != nullptr;
   const depth::Snapshot depth = model.depth_available ? device_.depth->snapshot() : depth::Snapshot{};
@@ -299,6 +308,12 @@ bool Overlay::build(const FrameState& frame) {
   }
   runtime.clarity = model.clarity;
   if (model.depth != depth_before) runtime.set_depth_settings(model.depth);
+  {
+    // Only finished, well-formed boxes reach the effect and the settings file.
+    settings::HudSettings hud = model.hud;
+    std::erase_if(hud.boxes, [](settings::HudBox& b) { return !settings::normalize(b); });
+    if (hud != runtime.hud_settings()) runtime.set_hud_settings(std::move(hud));
+  }
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;

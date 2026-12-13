@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -126,6 +127,51 @@ std::string toml_string(std::string_view text) {
   return out + "\"";
 }
 
+/// Reads [hud] on top of `hud`.
+void read_hud(const toml::node& node, HudSettings& hud, Problems& problems,
+              std::vector<std::string>& unknown) {
+  const toml::table* table = node.as_table();
+  if (table == nullptr) {
+    problems.add(node, "'hud' must be a table, written [hud]");
+    return;
+  }
+  for (const auto& [key, value] : *table) {
+    if (key == "enabled") {
+      read_bool(value, "enabled", hud.enabled, problems);
+    } else if (key == "boxes") {
+      const toml::array* array = value.as_array();
+      if (array == nullptr) {
+        problems.add(value, "'hud.boxes' must be a list of [left, top, right, bottom]");
+        continue;
+      }
+      std::vector<HudBox> boxes;
+      for (const toml::node& item : *array) {
+        const toml::array* edges = item.as_array();
+        std::array<float, 4> v{};
+        bool good = edges != nullptr && edges->size() == 4;
+        for (size_t i = 0; good && i < 4; ++i) {
+          const std::optional<double> d = (*edges)[i].value<double>();
+          good = (*edges)[i].is_number() && d && std::isfinite(*d);
+          if (good) v[i] = static_cast<float>(*d);
+        }
+        HudBox box{v[0], v[1], v[2], v[3]};
+        if (!good || !normalize(box)) {
+          problems.add(item, "every hud box is [left, top, right, bottom], numbers from 0 to 1");
+          continue;
+        }
+        if (boxes.size() == kMaxHudBoxes) {
+          problems.add(item, std::format("hud.boxes holds at most {} boxes", kMaxHudBoxes));
+          break;
+        }
+        boxes.push_back(box);
+      }
+      hud.boxes = std::move(boxes);
+    } else {
+      unknown.push_back(std::format("hud.{}", key.str()));
+    }
+  }
+}
+
 /// Reads [fx] on top of `fx`.
 void read_fx(const toml::node& node, FxSettings& fx, Problems& problems, std::vector<std::string>& unknown) {
   const toml::table* table = node.as_table();
@@ -220,6 +266,18 @@ void read_fx(const toml::node& node, FxSettings& fx, Problems& problems, std::ve
       unknown.push_back(std::format("fx.{}", key.str()));
     }
   }
+}
+
+/// The [hud] table as TOML text (empty while it holds the defaults).
+std::string write_hud(const HudSettings& hud) {
+  if (hud == HudSettings{}) return {};
+  std::string out =
+      std::format("\n[hud]  # boxes effects leave alone, 0..1 of the screen\nenabled = {}\n", hud.enabled);
+  out += "boxes = [\n";
+  for (const HudBox& b : hud.boxes) {
+    out += std::format("  [{:.4f}, {:.4f}, {:.4f}, {:.4f}],\n", b.left, b.top, b.right, b.bottom);
+  }
+  return out + "]\n";
 }
 
 /// The [fx] table as TOML text (empty when there is nothing to say).
@@ -348,10 +406,12 @@ Parsed parse(std::string_view text, const Settings& base) {
   Problems problems;
   Settings& s = parsed.settings;
   for (const auto& [key, value] : root) {
-    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx" && key != "depth")
+    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx" && key != "depth" &&
+        key != "hud")
       parsed.unknown.emplace_back(key.str());
   }
   if (const toml::node* fx = root.get("fx")) read_fx(*fx, s.fx, problems, parsed.unknown);
+  if (const toml::node* hud = root.get("hud")) read_hud(*hud, s.hud, problems, parsed.unknown);
   read_table(root, "effects", problems, parsed.unknown, [&](std::string_view key, const toml::node& value) {
     if (key != "enabled") return false;
     read_bool(value, "enabled", s.effects, problems);
@@ -432,7 +492,18 @@ std::string serialize(const Settings& s, std::string_view game) {
       "{}",
       game, s.effects, s.clarity, s.sharpen, s.vibrance, s.depth.reversed, s.depth.upside_down,
       s.depth.logarithmic, s.depth.far_plane, keybind::to_string(s.menu_key),
-      keybind::to_string(s.effects_key), s.fx == FxSettings{} ? std::string() : "\n" + write_fx(s.fx));
+      keybind::to_string(s.effects_key),
+      write_hud(s.hud) + (s.fx == FxSettings{} ? "" : "\n" + write_fx(s.fx)));
+}
+
+bool normalize(HudBox& box) {
+  if (box.left > box.right) std::swap(box.left, box.right);
+  if (box.top > box.bottom) std::swap(box.top, box.bottom);
+  box.left = std::clamp(box.left, 0.0f, 1.0f);
+  box.right = std::clamp(box.right, 0.0f, 1.0f);
+  box.top = std::clamp(box.top, 0.0f, 1.0f);
+  box.bottom = std::clamp(box.bottom, 0.0f, 1.0f);
+  return box.right - box.left > 0.001f && box.bottom - box.top > 0.001f;
 }
 
 std::filesystem::path config_dir() {

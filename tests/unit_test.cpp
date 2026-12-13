@@ -151,6 +151,14 @@ void test_settings_parse() {
   parsed = parse("[clarity]\nsharpness = 1\n[extra]\n", base);
   expect(parsed.error.empty() && parsed.unknown.size() == 2, "unknown keys reported, not fatal");
   expect(base.depth.reversed && !base.depth.upside_down, "depth defaults match ReShade.fxh");
+  parsed =
+      parse("[hud]\nboxes = [[0.9, 0.9, 0.1, 0.8], [0.5, 0.5, 0.5, 0.6], [2, -1, 0.5, 0.5], \"x\"]\n", base);
+  expect(parsed.settings.hud.boxes.size() == 2 && !parsed.error.empty(),
+         "hud boxes read, flat or bad ones refused");
+  expect(parsed.settings.hud.boxes[0] == pupshade::settings::HudBox{0.1f, 0.8f, 0.9f, 0.9f},
+         "hud box edges ordered");
+  expect(parsed.settings.hud.boxes[1] == pupshade::settings::HudBox{0.5f, 0.0f, 1.0f, 0.5f},
+         "hud box clamped");
   parsed = parse("[depth]\nreversed = false\nfar_plane = 0\n", base);
   expect(parsed.error.empty() && !parsed.settings.depth.reversed && parsed.settings.depth.far_plane == 1.0f,
          "depth read; far_plane clamped to its range");
@@ -162,6 +170,7 @@ void test_settings_parse() {
   custom.menu_key = {pupshade::keybind::kCtrl | pupshade::keybind::kShift, "F12"};
   custom.effects_key = {0, "Scroll_Lock"};
   custom.depth = {false, true, true, 250.5f};
+  custom.hud = {false, {{0.0f, 0.75f, 0.25f, 1.0f}, {0.5f, 0.0f, 1.0f, 0.125f}}};
   parsed = parse(pupshade::settings::serialize(custom, "game.exe"), base);
   expect(parsed.error.empty() && parsed.settings == custom, "serialize round trips");
 }

@@ -983,6 +983,32 @@ void clarity_card(const Theme& theme, MenuModel& model) {
   ImGui::EndDisabled();
 }
 
+void hud_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##hud_card");
+  const float left = ImGui::GetCursorPosX();
+  const float top = ImGui::GetCursorPosY();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Keep the HUD clean");
+  ImGui::PushTextWrapPos(left + card.inner_width() - theme.px(60.0f));
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "Draw boxes over health bars, maps and chat. Effects skip them, so text stays sharp.");
+  ImGui::PopTextWrapPos();
+  const float after_text = ImGui::GetCursorPosY();
+  ImGui::SetCursorPos({left + card.inner_width() - theme.px(46.0f), top});
+  paw_switch(theme, "##hud_enabled", &model.hud.enabled);
+  ImGui::SetCursorPosY(std::max(after_text, top + theme.px(26.0f)));
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
+  if (primary_button(theme, model, model.hud.boxes.empty() ? "Draw boxes" : "Edit boxes")) {
+    model.hud_editing = true;
+    model.hud.enabled = true;
+  }
+  if (!model.hud.boxes.empty()) {
+    ImGui::SameLine(0, theme.px(theme.space_s));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + theme.px(3.0f));
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 std::format("{} box{}", model.hud.boxes.size(), model.hud.boxes.size() == 1 ? "" : "es"));
+  }
+}
+
 void effects_tab(const Theme& theme, MenuModel& model) {
   const bool loading = model.fx_status && model.fx_status->loading;
   tab_header(theme, model, "Effects",
@@ -999,7 +1025,222 @@ void effects_tab(const Theme& theme, MenuModel& model) {
   }
   chain_card(theme, model);
   clarity_card(theme, model);
+  hud_card(theme, model);
   add_card(theme, model);
+}
+
+// ---------------------------------------------------------------------------
+// HUD box editor: full screen, over the game, instead of the menu window.
+
+/// Where the mouse is over a box (screen pixels in, which part out).
+enum class BoxPart : uint8_t { None, Inside, Corner, Close };
+
+struct BoxHit {
+  BoxPart part = BoxPart::None;
+  int box = -1;
+  bool left = false;
+  bool top = false;
+};
+
+ImVec2 to_screen(const settings::HudBox& b, bool right, bool bottom, ImVec2 display) {
+  return {(right ? b.right : b.left) * display.x, (bottom ? b.bottom : b.top) * display.y};
+}
+
+ImVec2 close_centre(const Theme& theme, const settings::HudBox& b, ImVec2 display) {
+  const ImVec2 corner = to_screen(b, true, true, display);
+  const ImVec2 origin = to_screen(b, false, false, display);
+  // Inside the top-right corner, clear of the corner handle.
+  return {std::max(origin.x + theme.px(12.0f), corner.x - theme.px(26.0f)), origin.y + theme.px(14.0f)};
+}
+
+BoxHit hit_test(const Theme& theme, const MenuModel& model, ImVec2 mouse, ImVec2 display) {
+  const float grab = theme.px(10.0f);
+  for (int i = static_cast<int>(model.hud.boxes.size()) - 1; i >= 0; --i) {
+    const settings::HudBox& b = model.hud.boxes[static_cast<size_t>(i)];
+    const ImVec2 c = close_centre(theme, b, display);
+    if (std::hypot(mouse.x - c.x, mouse.y - c.y) <= theme.px(11.0f)) return {BoxPart::Close, i};
+    for (const bool left : {true, false}) {
+      for (const bool top : {true, false}) {
+        const ImVec2 p = to_screen(b, !left, !top, display);
+        if (std::abs(mouse.x - p.x) <= grab && std::abs(mouse.y - p.y) <= grab) {
+          return {BoxPart::Corner, i, left, top};
+        }
+      }
+    }
+    const ImVec2 a = to_screen(b, false, false, display);
+    const ImVec2 z = to_screen(b, true, true, display);
+    if (mouse.x >= a.x && mouse.x < z.x && mouse.y >= a.y && mouse.y < z.y) return {BoxPart::Inside, i};
+  }
+  return {};
+}
+
+void drag_box(MenuModel& model, ImVec2 mouse01) {
+  MenuModel::HudDrag& drag = model.hud_drag;
+  if (drag.box < 0 || drag.box >= static_cast<int>(model.hud.boxes.size())) return;
+  settings::HudBox& b = model.hud.boxes[static_cast<size_t>(drag.box)];
+  const settings::HudBox& o = drag.original;
+  if (drag.mode == MenuModel::HudDrag::Mode::Move) {
+    // The whole box follows the mouse, stopping at the screen's edges.
+    const float w = o.right - o.left;
+    const float h = o.bottom - o.top;
+    const float x = std::clamp(o.left + mouse01.x - drag.start.x, 0.0f, 1.0f - w);
+    const float y = std::clamp(o.top + mouse01.y - drag.start.y, 0.0f, 1.0f - h);
+    b = {x, y, x + w, y + h};
+  } else {
+    b = o;
+    (drag.left ? b.left : b.right) = std::clamp(mouse01.x, 0.0f, 1.0f);
+    (drag.top ? b.top : b.bottom) = std::clamp(mouse01.y, 0.0f, 1.0f);
+  }
+}
+
+void finish_drag(MenuModel& model, ImVec2 display) {
+  MenuModel::HudDrag& drag = model.hud_drag;
+  if (drag.box >= 0 && drag.box < static_cast<int>(model.hud.boxes.size())) {
+    settings::HudBox& b = model.hud.boxes[static_cast<size_t>(drag.box)];
+    // A click without a drag (or a sliver) makes no box.
+    const bool tiny =
+        (std::abs(b.right - b.left) * display.x < 6.0f || std::abs(b.bottom - b.top) * display.y < 6.0f);
+    if (tiny || !settings::normalize(b)) model.hud.boxes.erase(model.hud.boxes.begin() + drag.box);
+  }
+  drag = {};
+}
+
+void draw_box(const Theme& theme, ImDrawList* draw, const settings::HudBox& b, int index, ImVec2 display,
+              const BoxHit& hot, bool active) {
+  const ImVec2 a = to_screen(b, false, false, display);
+  const ImVec2 z = to_screen(b, true, true, display);
+  const bool hovered = hot.box == index || active;
+  draw->AddRectFilled(a, z, theme.u32(with_alpha(theme.accent, hovered ? 0.24f : 0.16f)), theme.px(6.0f));
+  draw->AddRect(a, z, theme.u32(theme.accent), theme.px(6.0f), theme.px(hovered ? 2.5f : 2.0f));
+  // Number tag in the top-left corner.
+  const std::string label = std::to_string(index + 1);
+  const ImVec2 tag{a.x + theme.px(6.0f), a.y + theme.px(6.0f)};
+  const float tag_size = theme.px(20.0f);
+  draw->AddRectFilled(tag, {tag.x + tag_size, tag.y + tag_size}, theme.u32(theme.accent), theme.px(5.0f));
+  const ImVec2 text = ImGui::CalcTextSize(label.c_str());
+  draw->AddText({tag.x + (tag_size - text.x) * 0.5f, tag.y + (tag_size - text.y) * 0.5f},
+                theme.u32(theme.on_accent), label.c_str());
+  // Corner handles: white dots with a pink ring.
+  for (const bool right : {false, true}) {
+    for (const bool bottom : {false, true}) {
+      const ImVec2 p = to_screen(b, right, bottom, display);
+      const bool grabbed =
+          hot.part == BoxPart::Corner && hot.box == index && hot.left == !right && hot.top == !bottom;
+      const float r = theme.px(grabbed ? 7.0f : 5.0f);
+      draw->AddCircleFilled(p, r, IM_COL32(255, 255, 255, 255));
+      draw->AddCircle(p, r, theme.u32(theme.accent_active), 0, theme.px(2.0f));
+    }
+  }
+  // Remove button.
+  const ImVec2 c = close_centre(theme, b, display);
+  const bool close_hot = hot.part == BoxPart::Close && hot.box == index;
+  draw->AddCircleFilled(c, theme.px(11.0f), theme.u32(close_hot ? theme.accent : theme.popup));
+  draw_icon(theme, draw, Icon::Close, c, theme.px(10.0f),
+            close_hot ? theme.u32(theme.on_accent) : theme.u32(theme.text));
+}
+
+void hud_toolbar(const Theme& theme, MenuModel& model, ImVec2 display) {
+  const float pad = theme.px(theme.space_m);
+  ImGui::SetNextWindowPos({display.x * 0.5f, theme.px(28.0f)}, ImGuiCond_Always, {0.5f, 0.0f});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad + theme.px(4.0f), pad});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme.px(theme.radius_window));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme.popup);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+  if (ImGui::Begin("##hud_toolbar", nullptr, kFlags)) {
+    const size_t count = model.hud.boxes.size();
+    const bool full = count >= settings::kMaxHudBoxes;
+    ImGui::BeginGroup();
+    text_colored(theme, theme.text, model.semibold, theme.font_body, "Keep the HUD clean");
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 full ? std::format("All {} boxes used. Drag one to move it, a corner to resize.", count)
+                      : "Drag over a HUD part to box it. Drag a box to move it, a corner to resize.");
+    ImGui::EndGroup();
+    ImGui::SameLine(0, theme.px(theme.space_l) * 2.0f);
+    const float y = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(y + theme.px(8.0f));
+    text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+                 std::format("{} / {}", count, settings::kMaxHudBoxes));
+    ImGui::SameLine(0, theme.px(theme.space_m));
+    ImGui::SetCursorPosY(y + theme.px(4.0f));
+    ImGui::BeginDisabled(count == 0);
+    if (link_button(theme, model, "Clear all", true)) model.hud.boxes.clear();
+    ImGui::EndDisabled();
+    ImGui::SameLine(0, theme.px(theme.space_s));
+    ImGui::SetCursorPosY(y + theme.px(1.0f));
+    if (primary_button(theme, model, "Done")) {
+      model.hud_editing = false;
+      model.hud_drag = {};
+    }
+  }
+  ImGui::End();
+  ImGui::PopStyleColor();
+  ImGui::PopStyleVar(2);
+}
+
+void hud_editor(const Theme& theme, MenuModel& model) {
+  const ImGuiIO& io = ImGui::GetIO();
+  const ImVec2 display = io.DisplaySize;
+  ImGui::SetNextWindowPos({0, 0});
+  ImGui::SetNextWindowSize(display);
+  constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
+  ImGui::Begin("##hud_editor", nullptr, kFlags);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  // A faint veil says "editing", without hiding how the effects look.
+  draw->AddRectFilled({0, 0}, display, theme.u32(with_alpha(theme.shadow, 0.12f)));
+
+  const ImVec2 mouse = io.MousePos;
+  const ImVec2 mouse01{mouse.x / std::max(display.x, 1.0f), mouse.y / std::max(display.y, 1.0f)};
+  const bool over_editor = ImGui::IsWindowHovered();
+  MenuModel::HudDrag& drag = model.hud_drag;
+  const BoxHit hot = over_editor && drag.mode == MenuModel::HudDrag::Mode::None
+                         ? hit_test(theme, model, mouse, display)
+                         : BoxHit{};
+
+  if (over_editor && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hot.part == BoxPart::Close) {
+      model.hud.boxes.erase(model.hud.boxes.begin() + hot.box);
+    } else if (hot.part == BoxPart::Corner || hot.part == BoxPart::Inside) {
+      drag = {hot.part == BoxPart::Corner ? MenuModel::HudDrag::Mode::Resize : MenuModel::HudDrag::Mode::Move,
+              hot.box,
+              hot.left,
+              hot.top,
+              mouse01,
+              model.hud.boxes[static_cast<size_t>(hot.box)]};
+    } else if (model.hud.boxes.size() < settings::kMaxHudBoxes) {
+      // A new box grows from the click towards the mouse.
+      model.hud.boxes.push_back({mouse01.x, mouse01.y, mouse01.x, mouse01.y});
+      drag = {MenuModel::HudDrag::Mode::Resize,
+              static_cast<int>(model.hud.boxes.size()) - 1,
+              false,
+              false,
+              mouse01,
+              model.hud.boxes.back()};
+    }
+  }
+  if (drag.mode != MenuModel::HudDrag::Mode::None) {
+    drag_box(model, mouse01);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) finish_drag(model, display);
+  }
+
+  for (int i = 0; i < static_cast<int>(model.hud.boxes.size()); ++i) {
+    settings::HudBox shown = model.hud.boxes[static_cast<size_t>(i)];
+    settings::normalize(shown);  // drawn the right way round while a corner crosses over
+    draw_box(theme, draw, shown, i, display, hot, drag.box == i);
+  }
+
+  const bool dragging = drag.mode != MenuModel::HudDrag::Mode::None;
+  if (hot.part == BoxPart::Close) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  } else if (hot.part == BoxPart::Inside || (dragging && drag.mode == MenuModel::HudDrag::Mode::Move)) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+  } else if (hot.part == BoxPart::Corner || dragging) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  }
+  ImGui::End();
+  hud_toolbar(theme, model, display);
 }
 
 // ---------------------------------------------------------------------------
@@ -1292,6 +1533,12 @@ void draw_menu(const Theme& theme, MenuModel& model) {
                                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse;
   model.typing = false;
   ImGui::PushFont(model.regular, theme.px(theme.font_body));
+  if (model.hud_editing) {
+    hud_editor(theme, model);
+    ImGui::PopFont();
+    draw_cursor(theme, model);
+    return;
+  }
   if (ImGui::Begin("PupShade", nullptr, kFlags)) {
     title_bar(theme, model);
     const float body = height - ImGui::GetCursorPosY() - theme.px(theme.space_m);

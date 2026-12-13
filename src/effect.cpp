@@ -96,12 +96,13 @@ bool Effect::create_shared(VkFormat format, VkExtent2D extent) {
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
 
-  // The render pass leaves the image ready to present.
+  // The render pass leaves the image ready to present. It loads the game's
+  // frame so pixels in HUD boxes, which the shader skips, keep it.
   const VkAttachmentDescription attachment{
       .flags = 0,
       .format = format,
       .samples = VK_SAMPLE_COUNT_1_BIT,
-      .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
       .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
       .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
       .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -440,9 +441,10 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
   }
 
   // 3. The swapchain image is drawn into; the chain output is already readable.
-  const VkImageMemoryBarrier to_draw = image_barrier(
-      frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-      VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  const VkImageMemoryBarrier to_draw =
+      image_barrier(frame.swapchain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
   vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                         0, nullptr, 0, nullptr, 1, &to_draw);
 
@@ -667,8 +669,20 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     const Runtime& runtime = Runtime::get();
     // Clarity off = both at 0, which the pass leaves bit-exact (it still copies the chain out).
     const bool clarity = runtime.clarity.load();
-    record_effect(frame, {clarity ? runtime.sharpen.load() : 0.0f, clarity ? runtime.vibrance.load() : 0.0f},
-                  state, depth);
+    EffectParams params;
+    params.sharpen = clarity ? runtime.sharpen.load() : 0.0f;
+    params.vibrance = clarity ? runtime.vibrance.load() : 0.0f;
+    if (const settings::HudSettings hud = runtime.hud_settings(); hud.enabled) {
+      for (const settings::HudBox& box : hud.boxes) {
+        if (params.box_count == settings::kMaxHudBoxes) break;
+        float* out = params.boxes[params.box_count++];
+        out[0] = box.left;
+        out[1] = box.top;
+        out[2] = box.right;
+        out[3] = box.bottom;
+      }
+    }
+    record_effect(frame, params, state, depth);
   }
   if (menu) {
     overlay->record(frame.commands, frame.framebuffer);

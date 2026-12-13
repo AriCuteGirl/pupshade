@@ -10,6 +10,9 @@ layout(binding = 0) uniform sampler2D frame;
 layout(push_constant) uniform Params {
   float sharpen;   // 0..1
   float vibrance;  // -1..1
+  uint box_count;  // HUD boxes in use
+  uint unused;
+  vec4 boxes[7];  // left, top, right, bottom in 0..1: the game's own pixels stay
 } params;
 
 layout(location = 0) out vec4 out_color;
@@ -20,6 +23,12 @@ vec4 load(ivec2 pos) {
 }
 
 void main() {
+  // The render pass loads the game's frame, so skipping a pixel keeps its HUD.
+  const vec2 uv = gl_FragCoord.xy / vec2(textureSize(frame, 0));
+  for (uint i = 0; i < params.box_count; ++i) {
+    const vec4 box = params.boxes[i];
+    if (all(greaterThanEqual(uv, box.xy)) && all(lessThan(uv, box.zw))) discard;
+  }
   const ivec2 pos = ivec2(gl_FragCoord.xy);
   const vec4 center = load(pos);
   const vec3 up = load(pos + ivec2(0, -1)).rgb;

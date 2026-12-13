@@ -55,6 +55,30 @@ struct DepthSettings {
   bool operator==(const DepthSettings&) const = default;
 };
 
+/// A screen area effects leave alone, in 0..1 of the frame (left, top, right, bottom).
+struct HudBox {
+  float left = 0.0f;
+  float top = 0.0f;
+  float right = 0.0f;
+  float bottom = 0.0f;
+
+  bool operator==(const HudBox&) const = default;
+};
+
+/// Most boxes a game can have (they travel to the GPU as push constants).
+inline constexpr size_t kMaxHudBoxes = 7;
+
+/// HUD protection: inside the boxes the game's own picture shows through.
+struct HudSettings {
+  bool enabled = true;
+  std::vector<HudBox> boxes;
+
+  bool operator==(const HudSettings&) const = default;
+};
+
+/// Orders the edges and clamps to the frame. False when nothing is left (no area).
+bool normalize(HudBox& box);
+
 struct Settings {
   bool effects = true;
   /// Whether the built-in Clarity pass is in use. Off until added from the menu.
@@ -67,6 +91,7 @@ struct Settings {
   keybind::Binding effects_key{0, "Delete"};
   FxSettings fx;
   DepthSettings depth;
+  HudSettings hud;
 
   bool operator==(const Settings&) const = default;
 };

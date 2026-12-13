@@ -136,6 +136,19 @@ struct MenuModel {
   bool clarity = false;
   /// How the game stores depth; the owner applies changes.
   settings::DepthSettings depth;
+  /// Boxes effects skip; the owner applies changes.
+  settings::HudSettings hud;
+  /// The full-screen box editor replaces the menu window while true.
+  bool hud_editing = false;
+  /// A box being drawn, moved or resized in the editor.
+  struct HudDrag {
+    enum class Mode : uint8_t { None, Move, Resize } mode = Mode::None;
+    int box = -1;
+    bool left = false;  // Resize: which edges follow the mouse
+    bool top = false;
+    ImVec2 start{};  // mouse at the start, 0..1
+    settings::HudBox original;
+  } hud_drag;
   float sharpen = 0.6f;
   float vibrance = 0.3f;
   bool close_requested = false;

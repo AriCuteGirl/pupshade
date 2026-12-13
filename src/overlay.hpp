@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -65,6 +66,8 @@ class Overlay {
   ui::Theme theme_;
   ui::MenuModel model_;
   std::optional<ui::Tab> presets_listed_for_;  // refresh the preset list when the tab opens
+  /// When the menu was last drawn: a gap means it was closed, and the box editor starts over.
+  std::chrono::steady_clock::time_point last_build_{};
 
   /// Uploads the desktop's cursor for the menu, if one is found.
   void load_cursor();
