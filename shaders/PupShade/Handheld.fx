@@ -30,6 +30,12 @@ uniform float Grid <
 	ui_tooltip = "Faint lines between pixels, like an LCD.";
 > = 0.15;
 
+uniform int Sampling <
+	ui_type = "combo"; ui_items = "Average (text stays readable)\0Centre (crunchier)\0";
+	ui_label = "Sampling";
+	ui_tooltip = "How each big pixel picks its colour. Average keeps thin text and lines visible.";
+> = 0;
+
 float3 Shade(int index)
 {
 	// Darkest to lightest, four per palette.
@@ -46,7 +52,7 @@ float3 HandheldPS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Targ
 {
 	const float2 grid = PupShadeRetro::Grid(Rows);
 	const int2 cell = int2(floor(uv * grid));
-	const float3 colour = tex2D(PupShadeRetro::BackBuffer, PupShadeRetro::CellCentre(uv, grid)).rgb;
+	const float3 colour = PupShadeRetro::CellColour(cell, grid, Sampling == 0);
 	const float luma = saturate((PupShadeRetro::Luma(colour) - 0.5) * Contrast + 0.5);
 	const int index = int(floor(luma * 3.0 + 0.5 + PupShadeRetro::Bayer4(cell) * Dither));
 	float3 result = Shade(index);

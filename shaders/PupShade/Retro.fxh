@@ -26,6 +26,21 @@ namespace PupShadeRetro
 		return (floor(uv * grid) + 0.5) / grid;
 	}
 
+	// The colour of one grid cell. Averaging 4x4 points across it keeps thin
+	// details such as HUD text (they turn into soft grey pixels instead of
+	// vanishing); one centre sample is crunchier and drops them.
+	float3 CellColour(int2 cell, float2 grid, bool average)
+	{
+		cell = clamp(cell, int2(0, 0), int2(grid) - 1);
+		if (!average)
+			return tex2Dlod(BackBuffer, float4((float2(cell) + 0.5) / grid, 0.0, 0.0)).rgb;
+		float3 sum = 0.0;
+		[unroll] for (int y = 0; y < 4; ++y)
+			[unroll] for (int x = 0; x < 4; ++x)
+				sum += tex2Dlod(BackBuffer, float4((float2(cell) + (float2(x, y) + 0.5) / 4.0) / grid, 0.0, 0.0)).rgb;
+		return sum / 16.0;
+	}
+
 	// 4x4 ordered dither, -0.5 to 0.5 (Bayer).
 	float Bayer4(int2 cell)
 	{

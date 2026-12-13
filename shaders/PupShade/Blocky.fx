@@ -32,10 +32,15 @@ uniform float Outline <
 	ui_tooltip = "Darkens block edges where the colour jumps.";
 > = 0.6;
 
+uniform int Sampling <
+	ui_type = "combo"; ui_items = "Average (text stays readable)\0Centre (crunchier)\0";
+	ui_label = "Sampling";
+	ui_tooltip = "How each big pixel picks its colour. Average keeps thin text and lines visible.";
+> = 0;
+
 float3 BlockColour(int2 cell, float2 grid)
 {
-	cell = clamp(cell, int2(0, 0), int2(grid) - 1);
-	float3 colour = tex2Dlod(PupShadeRetro::BackBuffer, float4((float2(cell) + 0.5) / grid, 0.0, 0.0)).rgb;
+	float3 colour = PupShadeRetro::CellColour(cell, grid, Sampling == 0);
 	colour = lerp(PupShadeRetro::Luma(colour).xxx, colour, Saturation);
 	return PupShadeRetro::Quantize(colour, float(Levels), 0.0);
 }

@@ -24,12 +24,18 @@ uniform float Softness <
 	ui_tooltip = "0 keeps pixels sharp; 1 is the full N64 bilinear smear.";
 > = 1.0;
 
+uniform int Sampling <
+	ui_type = "combo"; ui_items = "Average (text stays readable)\0Centre (crunchier)\0";
+	ui_label = "Sampling";
+	ui_tooltip = "How each big pixel picks its colour. Average keeps thin text and lines visible.";
+> = 0;
+
 // One low-res pixel: sampled at its centre, then cut to the colour depth with
 // a dither that stays put on that pixel.
 float3 LowResTexel(int2 cell, float2 grid)
 {
 	cell = clamp(cell, int2(0, 0), int2(grid) - 1);
-	const float3 colour = tex2Dlod(PupShadeRetro::BackBuffer, float4((float2(cell) + 0.5) / grid, 0.0, 0.0)).rgb;
+	const float3 colour = PupShadeRetro::CellColour(cell, grid, Sampling == 0);
 	const float levels = exp2(float(ColourBits));
 	return PupShadeRetro::Quantize(colour, levels, PupShadeRetro::Bayer4(cell) * Dither);
 }

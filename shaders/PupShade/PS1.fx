@@ -21,10 +21,15 @@ uniform float Dither <
 	ui_tooltip = "The PS1's checker-like pattern that hides colour banding.";
 > = 1.0;
 
+uniform int Sampling <
+	ui_type = "combo"; ui_items = "Average (text stays readable)\0Centre (crunchier)\0";
+	ui_label = "Sampling";
+	ui_tooltip = "How each big pixel picks its colour. Average keeps thin text and lines visible.";
+> = 0;
+
 float3 PS1PS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
 	const float2 grid = PupShadeRetro::Grid(Rows);
-	const float3 colour = tex2D(PupShadeRetro::BackBuffer, PupShadeRetro::CellCentre(uv, grid)).rgb;
 	// The PS1 GPU added this matrix (in 8-bit steps) before cutting to 5 bits.
 	static const float4x4 kPs1Dither = float4x4(
 		-4.0,  0.0, -3.0,  1.0,
@@ -32,6 +37,7 @@ float3 PS1PS(float4 position : SV_Position, float2 uv : TEXCOORD) : SV_Target
 		-3.0,  1.0, -4.0,  0.0,
 		 3.0, -1.0,  2.0, -2.0);
 	const int2 cell = int2(floor(uv * grid));
+	const float3 colour = PupShadeRetro::CellColour(cell, grid, Sampling == 0);
 	const float levels = exp2(float(ColourBits));
 	// One 8-bit step is 1/8 of a 5-bit step; scale to the chosen depth.
 	const float offset = kPs1Dither[cell.y % 4][cell.x % 4] * Dither * levels / 256.0;
