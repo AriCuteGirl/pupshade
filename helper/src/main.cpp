@@ -25,12 +25,27 @@ const pupshade::HelperState* state = nullptr;
 DWORD next_attempt_ms = 0;
 CRITICAL_SECTION map_lock;
 
-/// Reads a small file of this process's /proc/self through Wine's \\?\unix
-/// path prefix. Returns false when not running under Wine.
-bool read_proc_self(const wchar_t* name, char* buffer, DWORD size) {
-  wchar_t path[64];
-  std::swprintf(path, 64, L"\\\\?\\unix\\proc\\self\\%ls", name);
-  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+/// The game's key in the shared file name: its .exe base name, sanitized the
+/// same way the layer does it.
+bool exe_key(char* out, DWORD size) {
+  wchar_t path[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return false;
+  const wchar_t* name = path;
+  for (const wchar_t* c = path; *c != 0; ++c) {
+    if (*c == L'\\' || *c == L'/') name = c + 1;
+  }
+  if (WideCharToMultiByte(CP_UTF8, 0, name, -1, out, static_cast<int>(size), nullptr, nullptr) == 0)
+    return false;
+  pupshade::sanitize_key(out);
+  return out[0] != 0;
+}
+
+/// Reads /proc/self/status through Wine's \\?\unix prefix. Used only for the
+/// uid, which wineserver shares with the game.
+bool read_proc_status(char* buffer, DWORD size) {
+  HANDLE file = CreateFileW(L"\\\\?\\unix\\proc\\self\\status", GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, 0, nullptr);
   if (file == INVALID_HANDLE_VALUE) return false;
   DWORD read = 0;
   const BOOL ok = ReadFile(file, buffer, size - 1, &read, nullptr);
@@ -39,19 +54,13 @@ bool read_proc_self(const wchar_t* name, char* buffer, DWORD size) {
   return ok && read > 0;
 }
 
-/// This process's Linux pid; 0 if unknown.
-unsigned long unix_pid() {
-  char buffer[32];
-  return read_proc_self(L"stat", buffer, sizeof(buffer)) ? std::strtoul(buffer, nullptr, 10) : 0;
-}
-
 /// The layer's runtime dir: XDG_RUNTIME_DIR if Wine passed it through, else
 /// /run/user/<uid> (what it is on systemd desktops).
 bool runtime_dir(wchar_t* out, DWORD size) {
   const DWORD length = GetEnvironmentVariableW(L"XDG_RUNTIME_DIR", out, size);
   if (length > 0 && length < size && out[0] == L'/') return true;
   char status[2048];
-  if (!read_proc_self(L"status", status, sizeof(status))) return false;
+  if (!read_proc_status(status, sizeof(status))) return false;
   const char* uid = std::strstr(status, "\nUid:");
   if (uid == nullptr) return false;
   std::swprintf(out, size, L"/run/user/%lu", std::strtoul(uid + 5, nullptr, 10));
@@ -65,20 +74,20 @@ void log_once(LONG* flag, const char* level, const char* what) {
 
 /// Maps the layer's state page, if the layer has created it yet.
 void try_map_state() {
-  static LONG no_dir = 0, no_pid = 0, no_file = 0;
+  static LONG no_dir = 0, no_key = 0, no_file = 0;
   wchar_t dir[512];
   if (!runtime_dir(dir, 512)) {
     log_once(&no_dir, "error", "cannot find the runtime dir (XDG_RUNTIME_DIR); cannot reach the layer");
     return;
   }
-  const unsigned long pid = unix_pid();
-  if (pid == 0) {
-    log_once(&no_pid, "error", "cannot read /proc/self/stat; cannot reach the layer");
+  char key[160];
+  if (!exe_key(key, sizeof(key))) {
+    log_once(&no_key, "error", "cannot get the game's .exe name; cannot reach the layer");
     return;
   }
 
   wchar_t path[600];
-  std::swprintf(path, 600, L"\\\\?\\unix%ls/pupshade-%lu.state", dir, pid);
+  std::swprintf(path, 600, L"\\\\?\\unix%ls/pupshade-%hs.state", dir, key);
   for (wchar_t* c = path + 8; *c != 0; ++c) {
     if (*c == L'/') *c = L'\\';
   }
@@ -87,7 +96,7 @@ void try_map_state() {
   if (file == INVALID_HANDLE_VALUE) {
     // Normal until the layer's first frame; logged once in case it never appears.
     if (InterlockedExchange(&no_file, 1) == 0) {
-      log_line("info", "waiting for %ls/pupshade-%lu.state (error %lu)", dir, pid, GetLastError());
+      log_line("info", "waiting for %ls/pupshade-%s.state (error %lu)", dir, key, GetLastError());
     }
     return;
   }

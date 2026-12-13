@@ -24,7 +24,7 @@
   (no X input reaches the game's own connection), so the X filter cannot block it.
   helper/ (dinput8.dll proxy, owner approved 2026-12-13, MinGW dep) hides DirectInput,
   input messages, raw input buffers, cursor and key state while
-  $XDG_RUNTIME_DIR/pupshade-<pid>.state says block. Tested on Wine 9 in the container
+  $XDG_RUNTIME_DIR/pupshade-<exe>.state says block (keyed by exe name: /proc/self from Windows code is wineserver). Tested on Wine 9 in the container
   (wine64 crashes unless run with `env -i`); not yet in Proton.
 - Under Wine the game can own the X pointer grab (ClipCursor), so our XGrabPointer fails.
   input_filter rebinds winex11.so's XCheckIfEvent/XWarpPointer/XQueryPointer GOT slots

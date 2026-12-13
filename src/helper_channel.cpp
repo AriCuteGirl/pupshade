@@ -23,7 +23,7 @@ void remove_file() {
   if (!path.empty()) unlink(path.c_str());
 }
 
-bool open_once() {
+bool open_once(std::string_view exe_name) {
   // The per-user runtime dir is private (0700) and shared with the Steam
   // Runtime container, unlike a predictable name in /tmp.
   const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
@@ -31,7 +31,13 @@ bool open_once() {
     log::warn("XDG_RUNTIME_DIR unset: the Windows input helper cannot be reached");
     return false;
   }
-  path = std::format("{}/pupshade-{}.state", runtime_dir, getpid());
+  std::string key(exe_name.substr(0, 128));
+  sanitize_key(key.data());
+  if (key.empty()) {
+    log::warn("no game name for the input helper channel");
+    return false;
+  }
+  path = std::format("{}/pupshade-{}.state", runtime_dir, key);
   const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0) {
     log::error("cannot create {}: {}", path, std::strerror(errno));
@@ -61,8 +67,8 @@ bool open_once() {
 
 }  // namespace
 
-bool open() {
-  static const bool opened = open_once();
+bool open(std::string_view exe_name) {
+  static const bool opened = open_once(exe_name);
   return opened;
 }
 

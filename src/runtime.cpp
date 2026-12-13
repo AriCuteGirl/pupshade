@@ -23,7 +23,7 @@ Runtime::Runtime() : identity_(process::current()) {
   vibrance = config_.vibrance;
   effects_enabled = config_.start_enabled;
   input_ = X11Input::open(config_.menu_key, config_.toggle_key);
-  if (active_) helper_channel::open();
+  if (active_) helper_channel::open(process::label(identity_));
   menu_open = config_.start_menu_open;
 }
 
