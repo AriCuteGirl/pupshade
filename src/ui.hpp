@@ -110,6 +110,10 @@ struct MenuModel {
   std::vector<std::string> shader_dirs;         // where shaders are looked for
   std::vector<std::string> presets;
   std::string fx_notice;  // preset saved / failed...
+  /// The game's depth buffer as the tracker sees it (read only).
+  bool depth_available = false;  // false: depth tracking is off for this game
+  int depth_width = 0;           // 0 until a depth buffer is found
+  int depth_height = 0;
 
   // ReShade FX, edited in place. Set fx_changed when chain or values change.
   std::vector<settings::FxEntry> chain;
@@ -130,6 +134,8 @@ struct MenuModel {
   // Edited in place by the menu.
   bool effects = true;
   bool clarity = false;
+  /// How the game stores depth; the owner applies changes.
+  settings::DepthSettings depth;
   float sharpen = 0.6f;
   float vibrance = 0.3f;
   bool close_requested = false;

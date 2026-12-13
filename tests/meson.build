@@ -24,7 +24,8 @@ configure_file(
 )
 # Designated initializers leave unnamed members zeroed, which is what Vulkan
 # create-infos want; GCC warns about it anyway.
-smoke = executable('smoke_test', 'smoke_test.cpp', dependencies: vulkan_dep,
+# fullscreen_vert.h: the layer's own vertex shader doubles as the "game" geometry.
+smoke = executable('smoke_test', 'smoke_test.cpp', shader_headers[0], dependencies: vulkan_dep,
   cpp_args: ['-Wno-missing-field-initializers'])
 
 here = meson.current_build_dir()

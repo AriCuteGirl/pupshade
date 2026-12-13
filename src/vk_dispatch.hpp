@@ -71,7 +71,25 @@ namespace pupshade {
   X(CmdUpdateBuffer)                 \
   X(CmdCopyBufferToImage)            \
   X(CmdBlitImage)                    \
-  X(CmdClearColorImage)
+  X(CmdClearColorImage)              \
+  X(CreateRenderPass2)               \
+  X(CreateRenderPass2KHR)            \
+  X(CmdBeginRenderPass2)             \
+  X(CmdBeginRenderPass2KHR)          \
+  X(CmdEndRenderPass2)               \
+  X(CmdEndRenderPass2KHR)            \
+  X(CmdBeginRendering)               \
+  X(CmdBeginRenderingKHR)            \
+  X(CmdEndRendering)                 \
+  X(CmdEndRenderingKHR)              \
+  X(CmdDrawIndexed)                  \
+  X(CmdDrawIndirect)                 \
+  X(CmdDrawIndexedIndirect)          \
+  X(CmdDrawIndirectCount)            \
+  X(CmdDrawIndirectCountKHR)         \
+  X(CmdDrawIndexedIndirectCount)     \
+  X(CmdDrawIndexedIndirectCountKHR)  \
+  X(CmdClearDepthStencilImage)
 
 /// Function pointers of the next layer for one device. A pointer is null when
 /// the driver does not expose it (e.g. swapchain functions without

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
 
 #include "dispatch.hpp"
 #include "log.hpp"
@@ -68,6 +69,11 @@ std::unique_ptr<Effect> Effect::create(DeviceData& device, VkSwapchainKHR swapch
   effect->chain_ = fx::FxChain::create(device, info.format, info.extent);
   if (effect->chain_ == nullptr || !effect->create_shared(info.format, info.extent)) {
     return nullptr;
+  }
+  if (device.depth != nullptr) {
+    // Without it effects still run; DEPTH textures just stay zero.
+    effect->depth_input_ =
+        DepthInput::create(device, effect->chain_->images().depth_view, effect->chain_->images().extent);
   }
   for (Frame& frame : effect->frames_) {
     if (!effect->create_frame(frame, info.format, info.extent)) {
@@ -407,7 +413,8 @@ bool Effect::create_frame(Frame& frame, VkFormat format, VkExtent2D extent) {
   return succeeded(device_.set_loader_data(dev, frame.commands), "set loader data on command buffer");
 }
 
-void Effect::record_effect(const Frame& frame, const EffectParams& params, const FrameState& state) {
+void Effect::record_effect(const Frame& frame, const EffectParams& params, const FrameState& state,
+                           bool depth) {
   const VkExtent2D extent = extent_;
   const DeviceDispatch& vk = device_.vk;
   const VkCommandBuffer cmd = frame.commands;
@@ -419,6 +426,7 @@ void Effect::record_effect(const Frame& frame, const EffectParams& params, const
   vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
                         nullptr, 0, nullptr, 1, &to_copy);
   chain_->record_input(cmd, frame.swapchain_image);
+  if (depth) depth_input_->record(cmd);
 
   // 2. ReShade FX techniques, in order.
   if (fx_supported_) {
@@ -484,8 +492,10 @@ void Effect::load_fx_files() {
     if (std::find(names.begin(), names.end(), e.file) != names.end()) continue;
     if (e.enabled || chain_->find(e.file)) names.push_back(e.file);
   }
-  if (names == fx_requested_) return;
+  const settings::DepthSettings depth = Runtime::get().depth_settings();
+  if (names == fx_requested_ && depth == depth_settings_) return;
   fx_requested_ = names;
+  depth_settings_ = depth;
 
   fx::ChainRequest request;
   fx_missing_.clear();
@@ -513,6 +523,13 @@ void Effect::load_fx_files() {
   if (const auto dot = request.options.application.rfind('.'); dot != std::string::npos) {
     request.options.application.resize(dot);  // ReShade hashes the exe name without ".exe"
   }
+  // ReShade.fxh reads these to linearise DEPTH (its own defaults are the same).
+  request.options.macros = {
+      {"RESHADE_DEPTH_INPUT_IS_REVERSED", depth.reversed ? "1" : "0"},
+      {"RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN", depth.upside_down ? "1" : "0"},
+      {"RESHADE_DEPTH_INPUT_IS_LOGARITHMIC", depth.logarithmic ? "1" : "0"},
+      {"RESHADE_DEPTH_LINEARIZATION_FAR_PLANE", std::format("{:.1f}", depth.far_plane)},
+  };
   log::info("fx: loading {} effect file(s)", request.files.size());
   chain_->load(std::move(request));
 }
@@ -581,12 +598,30 @@ bool Effect::adopt_fx() {
   if (!retired) return false;
   if (retired->empty()) return true;
   // Rare (only when the effect list changes): wait until no frame uses them.
+  wait_for_frames("wait for frames before freeing effects");
+  return true;
+}
+
+void Effect::wait_for_frames(const char* why) {
   std::vector<VkFence> fences;
   for (const Frame& f : frames_) fences.push_back(f.in_flight);
   succeeded(device_.vk.WaitForFences(device_.device, static_cast<uint32_t>(fences.size()), fences.data(),
                                      VK_TRUE, UINT64_MAX),
-            "wait for frames before freeing effects");
-  return true;
+            why);
+}
+
+bool Effect::sync_depth() {
+  if (depth_input_ == nullptr || !fx_supported_) return false;
+  const bool wanted = std::any_of(chain_->effects().begin(), chain_->effects().end(),
+                                  [](const fx::LoadedEffect& e) { return e.effect->uses_depth(); });
+  if (!wanted) return false;
+  const depth::Snapshot snapshot = device_.depth->snapshot();
+  if (depth_input_->needs_rebind(snapshot)) {
+    // Rare (the game picked another depth buffer): no frame may still read the old copy.
+    wait_for_frames("wait for frames before switching depth buffers");
+    depth_input_->rebind(snapshot);
+  }
+  return depth_input_->bound();
 }
 
 Overlay* Effect::overlay_for(VkQueue queue) {
@@ -614,6 +649,8 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
   const Frame& frame = frames_[image_index];
+  // Before this frame's fence is reset: switching depth buffers waits on all of them.
+  const bool depth = state.effects && sync_depth();
   // The previous submission for this image normally finished long ago; this
   // only waits if the game presents the same image twice in a row very fast.
   if (!succeeded(vk.WaitForFences(dev, 1, &frame.in_flight, VK_TRUE, UINT64_MAX),
@@ -631,7 +668,7 @@ std::optional<VkSemaphore> Effect::submit(VkQueue queue, uint32_t image_index, u
     // Clarity off = both at 0, which the pass leaves bit-exact (it still copies the chain out).
     const bool clarity = runtime.clarity.load();
     record_effect(frame, {clarity ? runtime.sharpen.load() : 0.0f, clarity ? runtime.vibrance.load() : 0.0f},
-                  state);
+                  state, depth);
   }
   if (menu) {
     overlay->record(frame.commands, frame.framebuffer);
@@ -663,6 +700,7 @@ Effect::~Effect() {
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
   overlay_.reset();
+  depth_input_.reset();
   chain_.reset();
   for (Frame& frame : frames_) {
     if (frame.in_flight) vk.DestroyFence(dev, frame.in_flight, nullptr);

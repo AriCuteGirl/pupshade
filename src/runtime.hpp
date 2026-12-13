@@ -68,6 +68,9 @@ class Runtime {
   settings::FxSettings fx_settings() const;
   uint64_t fx_settings_version() const { return fx_version_.load(); }
   void set_fx_settings(settings::FxSettings fx);
+  /// How the game stores depth; changing it recompiles depth shaders (same version as FX).
+  settings::DepthSettings depth_settings() const;
+  void set_depth_settings(const settings::DepthSettings& depth);
   /// The shader files found at start (or the last rescan).
   std::shared_ptr<const fx::Catalog> fx_catalog() const;
   void rescan_shaders();
@@ -124,6 +127,7 @@ class Runtime {
   std::atomic<float> fps_{0.0f};
   std::string engine_;
   settings::FxSettings fx_;
+  settings::DepthSettings depth_;  // under mutex_, like fx_
   std::atomic<uint64_t> fx_version_{1};
   std::shared_ptr<const fx::Catalog> catalog_;
   std::shared_ptr<const fx::Status> fx_status_;

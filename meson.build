@@ -30,6 +30,7 @@ shader_headers = []
 foreach shader : [
   ['src/shaders/fullscreen.vert', 'fullscreen_vert.h', 'kFullscreenVert'],
   ['src/shaders/clarity.frag', 'clarity_frag.h', 'kClarityFrag'],
+  ['src/shaders/depth.frag', 'depth_frag.h', 'kDepthFrag'],
 ]
   shader_headers += custom_target(
     shader[1],
@@ -75,6 +76,8 @@ reshadefx = static_library(
 )
 
 layer_sources = core_sources + files(
+  'src/depth.cpp',
+  'src/depth_input.cpp',
   'src/dispatch.cpp',
   'src/effect.cpp',
   'src/fonts.cpp',

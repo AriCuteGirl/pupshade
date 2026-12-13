@@ -789,8 +789,8 @@ bool chain_row(const Theme& theme, MenuModel& model, int index, float width) {
     tag_ink = theme.accent_hover;
   } else if (entry.enabled && (file == nullptr || !file->loaded)) {
     tag = "Loading";
-  } else if (file != nullptr && file->uses_depth) {
-    tag = "Needs depth";
+  } else if (file != nullptr && file->uses_depth && model.depth_width == 0) {
+    tag = "No depth yet";  // see Settings > Depth
   }
   if (!tag.empty()) {
     const ImVec2 saved = ImGui::GetCursorScreenPos();
@@ -1066,9 +1066,48 @@ void presets_tab(const Theme& theme, MenuModel& model) {
 // ---------------------------------------------------------------------------
 // Settings tab
 
+/// A label with a switch at the card's right edge.
+bool switch_row(const Theme& theme, const MenuModel& model, const Card& card, float left, const char* label,
+                const char* id, bool* value) {
+  const float row_height = theme.px(26.0f);
+  const float y = ImGui::GetCursorPosY();
+  ImGui::SetCursorPosY(y + (row_height - theme.px(theme.font_body)) * 0.5f - theme.px(1.0f));
+  text_colored(theme, theme.text, model.regular, theme.font_body, label);
+  card_right(card, left, theme.px(46.0f));
+  ImGui::SetCursorPosY(y);
+  const bool toggled = paw_switch(theme, id, value);
+  ImGui::SetCursorPosY(y + row_height);
+  ImGui::Dummy({0, theme.px(theme.space_xs)});  // ImGui wants an item after moving the cursor
+  return toggled;
+}
+
+void depth_card(const Theme& theme, MenuModel& model) {
+  Card card(theme, "##depth_card");
+  const float left = ImGui::GetCursorPosX();
+  text_colored(theme, theme.text, model.semibold, theme.font_body, "Depth");
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + card.inner_width());
+  const std::string status =
+      !model.depth_available ? "Depth isn't tracked in this game."
+      : model.depth_width > 0
+          ? std::format("Using the game's {} × {} depth buffer.", model.depth_width, model.depth_height)
+          : "No depth buffer found yet. It shows up once the game draws 3D.";
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small, status);
+  ImGui::Dummy({0, theme.px(theme.space_s)});
+  ImGui::BeginDisabled(!model.depth_available);
+  switch_row(theme, model, card, left, "Reversed", "##depth_reversed", &model.depth.reversed);
+  switch_row(theme, model, card, left, "Upside down", "##depth_upside_down", &model.depth.upside_down);
+  switch_row(theme, model, card, left, "Logarithmic", "##depth_log", &model.depth.logarithmic);
+  ImGui::EndDisabled();
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "Fog, outlines or blur in the wrong places? Add DisplayDepth and flip these until near "
+               "things are dark and far things bright. Shaders reload when you change one.");
+  ImGui::PopTextWrapPos();
+}
+
 void settings_tab(const Theme& theme, MenuModel& model) {
-  tab_header(theme, model, "Settings", "Performance and where PupShade looks for shaders.");
+  tab_header(theme, model, "Settings", "Performance, depth and where PupShade looks for shaders.");
   stats_card(theme, model);
+  depth_card(theme, model);
   Card card(theme, "##folders_card");
   const float width = card.inner_width();
   text_colored(theme, theme.text, model.semibold, theme.font_body, "Shader folders");

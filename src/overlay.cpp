@@ -268,6 +268,12 @@ bool Overlay::build(const FrameState& frame) {
   model.fps = runtime.fps();
   model.effects = runtime.effects_enabled.load();
   model.clarity = runtime.clarity.load();
+  model.depth = runtime.depth_settings();
+  const settings::DepthSettings depth_before = model.depth;
+  model.depth_available = device_.depth != nullptr;
+  const depth::Snapshot depth = model.depth_available ? device_.depth->snapshot() : depth::Snapshot{};
+  model.depth_width = depth.view != VK_NULL_HANDLE ? static_cast<int>(depth.extent.width) : 0;
+  model.depth_height = depth.view != VK_NULL_HANDLE ? static_cast<int>(depth.extent.height) : 0;
   model.sharpen = runtime.sharpen.load();
   model.vibrance = runtime.vibrance.load();
   model.close_requested = false;
@@ -292,6 +298,7 @@ bool Overlay::build(const FrameState& frame) {
     log::info("effects {} (menu)", model.effects ? "on" : "off");
   }
   runtime.clarity = model.clarity;
+  if (model.depth != depth_before) runtime.set_depth_settings(model.depth);
   runtime.sharpen = model.sharpen;
   runtime.vibrance = model.vibrance;
   if (model.close_requested) runtime.menu_open = false;

@@ -150,6 +150,10 @@ void test_settings_parse() {
 
   parsed = parse("[clarity]\nsharpness = 1\n[extra]\n", base);
   expect(parsed.error.empty() && parsed.unknown.size() == 2, "unknown keys reported, not fatal");
+  expect(base.depth.reversed && !base.depth.upside_down, "depth defaults match ReShade.fxh");
+  parsed = parse("[depth]\nreversed = false\nfar_plane = 0\n", base);
+  expect(parsed.error.empty() && !parsed.settings.depth.reversed && parsed.settings.depth.far_plane == 1.0f,
+         "depth read; far_plane clamped to its range");
 
   Settings custom;
   custom.effects = false;
@@ -157,6 +161,7 @@ void test_settings_parse() {
   custom.vibrance = -0.5f;
   custom.menu_key = {pupshade::keybind::kCtrl | pupshade::keybind::kShift, "F12"};
   custom.effects_key = {0, "Scroll_Lock"};
+  custom.depth = {false, true, true, 250.5f};
   parsed = parse(pupshade::settings::serialize(custom, "game.exe"), base);
   expect(parsed.error.empty() && parsed.settings == custom, "serialize round trips");
 }

@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "depth.hpp"
 #include "vk_dispatch.hpp"
 
 namespace pupshade {
@@ -82,6 +83,9 @@ struct DeviceData {
 
   std::mutex queue_mutex;
   std::unordered_map<VkQueue, uint32_t> queue_family_of;
+
+  /// Finds and copies the game's depth buffer; null when the layer is inactive.
+  std::unique_ptr<depth::Tracker> depth;
 
   std::mutex swapchain_mutex;
   std::unordered_map<VkSwapchainKHR, SwapchainData> swapchains;

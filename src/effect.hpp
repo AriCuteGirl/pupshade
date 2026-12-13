@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "depth_input.hpp"
 #include "fx_runtime.hpp"
 #include "settings.hpp"
 
@@ -64,7 +65,7 @@ class Effect {
 
   bool create_shared(VkFormat format, VkExtent2D extent);
   bool create_frame(Frame& frame, VkFormat format, VkExtent2D extent);
-  void record_effect(const Frame& frame, const EffectParams& params, const FrameState& state);
+  void record_effect(const Frame& frame, const EffectParams& params, const FrameState& state, bool depth);
   /// Follows the runtime's FX settings: loads/unloads files, sets the draw
   /// order and uniform values, and publishes the state for the menu.
   void sync_fx();
@@ -75,6 +76,10 @@ class Effect {
   void apply_fx_settings();
   void publish_fx_status();
   Overlay* overlay_for(VkQueue queue);
+  /// Follows the depth tracker's choice; true if the conversion pass should run.
+  bool sync_depth();
+  /// Blocks until no submitted frame is still running.
+  void wait_for_frames(const char* why);
 
   DeviceData& device_;
   uint32_t queue_family_ = 0;
@@ -89,11 +94,13 @@ class Effect {
   VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
   VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;  // Clarity's input: the chain's output
   std::unique_ptr<fx::FxChain> chain_;
+  std::unique_ptr<DepthInput> depth_input_;  // null without a depth tracker
   bool fx_supported_ = false;
   uint64_t fx_version_seen_ = 0;
   settings::FxSettings fx_settings_;
-  std::vector<std::string> fx_requested_;  // file names of the last load request
-  std::vector<fx::LoadError> fx_missing_;  // requested files not found on disk
+  std::vector<std::string> fx_requested_;   // file names of the last load request
+  settings::DepthSettings depth_settings_;  // depth macros of the last load request
+  std::vector<fx::LoadError> fx_missing_;   // requested files not found on disk
   bool fx_was_loading_ = false;
   double timer_ms_ = 0.0;
   uint32_t frame_count_ = 0;

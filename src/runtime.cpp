@@ -65,6 +65,7 @@ Runtime::Runtime() : identity_(process::current()) {
   menu_binding_ = start.menu_key;
   effects_binding_ = start.effects_key;
   fx_ = start.fx;
+  depth_ = start.depth;
   rescan_shaders();
   input_ = X11Input::open(menu_binding_, effects_binding_);
   if (input_ != nullptr) {
@@ -84,7 +85,8 @@ settings::Settings Runtime::current_settings() const {
           vibrance.load(),
           menu_binding_,
           effects_binding_,
-          fx_};
+          fx_,
+          depth_};
 }
 
 void Runtime::report_settings_error(const settings::File& file, std::string error) {
@@ -187,6 +189,10 @@ void Runtime::handle_capture() {
 void Runtime::apply(const settings::Settings& s) {
   if (s.fx != fx_) {
     fx_ = s.fx;
+    ++fx_version_;
+  }
+  if (s.depth != depth_) {
+    depth_ = s.depth;
     ++fx_version_;
   }
   effects_enabled = s.effects;
@@ -302,6 +308,18 @@ void Runtime::set_fx_settings(settings::FxSettings fx) {
   if (fx == fx_) return;
   fx_ = std::move(fx);
   ++fx_version_;  // sync_settings sees the change and autosaves it
+}
+
+settings::DepthSettings Runtime::depth_settings() const {
+  std::lock_guard lock(mutex_);
+  return depth_;
+}
+
+void Runtime::set_depth_settings(const settings::DepthSettings& depth) {
+  std::lock_guard lock(mutex_);
+  if (depth == depth_) return;
+  depth_ = depth;
+  ++fx_version_;  // reloads the effects with the new macros; autosaved like FX changes
 }
 
 std::shared_ptr<const fx::Catalog> Runtime::fx_catalog() const {

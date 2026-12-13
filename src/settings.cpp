@@ -348,7 +348,7 @@ Parsed parse(std::string_view text, const Settings& base) {
   Problems problems;
   Settings& s = parsed.settings;
   for (const auto& [key, value] : root) {
-    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx")
+    if (key != "effects" && key != "clarity" && key != "keys" && key != "fx" && key != "depth")
       parsed.unknown.emplace_back(key.str());
   }
   if (const toml::node* fx = root.get("fx")) read_fx(*fx, s.fx, problems, parsed.unknown);
@@ -364,6 +364,20 @@ Parsed parse(std::string_view text, const Settings& base) {
       read_number(value, key, 0.0f, 1.0f, s.sharpen, problems);
     } else if (key == "vibrance") {
       read_number(value, key, -1.0f, 1.0f, s.vibrance, problems);
+    } else {
+      return false;
+    }
+    return true;
+  });
+  read_table(root, "depth", problems, parsed.unknown, [&](std::string_view key, const toml::node& value) {
+    if (key == "reversed") {
+      read_bool(value, "reversed", s.depth.reversed, problems);
+    } else if (key == "upside_down") {
+      read_bool(value, "upside_down", s.depth.upside_down, problems);
+    } else if (key == "logarithmic") {
+      read_bool(value, "logarithmic", s.depth.logarithmic, problems);
+    } else if (key == "far_plane") {
+      read_number(value, key, 1.0f, 100000.0f, s.depth.far_plane, problems);
     } else {
       return false;
     }
@@ -406,11 +420,18 @@ std::string serialize(const Settings& s, std::string_view game) {
       "sharpen = {:.3f}   # 0 to 1\n"
       "vibrance = {:.3f}  # -1 to 1\n"
       "\n"
+      "[depth]  # how this game stores depth, for shaders that use it\n"
+      "reversed = {}\n"
+      "upside_down = {}\n"
+      "logarithmic = {}\n"
+      "far_plane = {:.1f}\n"
+      "\n"
       "[keys]\n"
       "menu = \"{}\"\n"
       "effects = \"{}\"\n"
       "{}",
-      game, s.effects, s.clarity, s.sharpen, s.vibrance, keybind::to_string(s.menu_key),
+      game, s.effects, s.clarity, s.sharpen, s.vibrance, s.depth.reversed, s.depth.upside_down,
+      s.depth.logarithmic, s.depth.far_plane, keybind::to_string(s.menu_key),
       keybind::to_string(s.effects_key), s.fx == FxSettings{} ? std::string() : "\n" + write_fx(s.fx));
 }
 

@@ -45,7 +45,11 @@ struct ChainImages {
   VkImageView back_srgb_view = VK_NULL_HANDLE;
   VkImageView color_view = VK_NULL_HANDLE;  // sampled views
   VkImageView color_srgb_view = VK_NULL_HANDLE;
-  VkImageView blank_view = VK_NULL_HANDLE;  // 1x1 zero texture (DEPTH until M5)
+  VkImageView blank_view = VK_NULL_HANDLE;  // 1x1 zero texture (unknown semantics)
+  /// The game's depth as R32_SFLOAT at the chain's size (what DEPTH textures read).
+  /// Zero until a depth buffer is found; filled by DepthInput before the effects.
+  VkImage depth = VK_NULL_HANDLE;
+  VkImageView depth_view = VK_NULL_HANDLE;
 };
 
 /// A compiled .fx file with all its GPU objects. Built on a worker thread,
@@ -174,6 +178,7 @@ class FxChain {
   /// The final picture, sampled with the view matching `swapchain_format`
   /// (sRGB swapchains read through the sRGB view, so values round-trip).
   VkImageView output_view(VkFormat swapchain_format) const;
+  const ChainImages& images() const { return images_; }
 
  private:
   explicit FxChain(DeviceData& device);
@@ -187,6 +192,7 @@ class FxChain {
   VkDeviceMemory color_memory_ = VK_NULL_HANDLE;
   VkImage blank_ = VK_NULL_HANDLE;
   VkDeviceMemory blank_memory_ = VK_NULL_HANDLE;
+  VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;
   bool initialized_ = false;
 
   std::vector<LoadedEffect> effects_;

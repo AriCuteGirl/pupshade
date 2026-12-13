@@ -227,6 +227,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
   if (data->set_loader_data == nullptr) {
     log::warn("loader did not provide vkSetDeviceLoaderData; effects disabled on this device");
   }
+  // Depth tracking watches the game's own commands: only where PupShade is on.
+  if (Runtime::get().active() && data->set_loader_data != nullptr) {
+    data->depth = std::make_unique<depth::Tracker>(*data);
+  }
   devices().add(dispatch_key(*device), std::move(data));
 
   log::debug("device created (swapchain {})", has_swapchain ? "enabled" : "not enabled");
@@ -246,6 +250,10 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
   if (!data->swapchains.empty()) {
     data->vk.DeviceWaitIdle(device);
     data->swapchains.clear();
+  }
+  if (data->depth != nullptr) {
+    data->vk.DeviceWaitIdle(device);
+    data->depth.reset();
   }
   data->vk.DestroyDevice(device, allocator);
   log::debug("device destroyed after {} presented frames", data->frames_presented.load());
@@ -391,6 +399,15 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
   }
   // Input and the hotkeys are handled even with effects off, so End and Home
   // always work. Multi-swapchain presents (rare) pass through.
+  if (data->depth != nullptr && present_info->swapchainCount == 1) {
+    VkExtent2D extent{};
+    {
+      std::lock_guard lock(data->swapchain_mutex);
+      const auto it = data->swapchains.find(present_info->pSwapchains[0]);
+      if (it != data->swapchains.end()) extent = it->second.extent;
+    }
+    if (extent.width > 0) data->depth->end_frame(queue, *family, extent);
+  }
   const FrameState state = runtime.begin_frame();
   if ((!state.effects && !state.menu_open) || present_info->swapchainCount != 1) {
     return data->vk.QueuePresentKHR(queue, present_info);
@@ -439,6 +456,9 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, cons
   if (next != nullptr) {
     if (PFN_vkVoidFunction hook = device_hook(name)) {
       return hook;
+    }
+    if (data->depth != nullptr) {
+      if (PFN_vkVoidFunction hook = depth::hook(name)) return hook;
     }
   }
   return next;

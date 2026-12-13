@@ -43,6 +43,18 @@ struct FxSettings {
   bool operator==(const FxSettings&) const = default;
 };
 
+/// How the game stores depth, for shaders that read it (ReShade's
+/// RESHADE_DEPTH_* macros). Defaults match ReShade.fxh's, which fit most
+/// DXVK/VKD3D games.
+struct DepthSettings {
+  bool reversed = true;      // near is 1, far is 0
+  bool upside_down = false;  // depth is stored flipped vertically
+  bool logarithmic = false;
+  float far_plane = 1000.0f;  // for linearising: 1 to 100000
+
+  bool operator==(const DepthSettings&) const = default;
+};
+
 struct Settings {
   bool effects = true;
   /// Whether the built-in Clarity pass is in use. Off until added from the menu.
@@ -54,6 +66,7 @@ struct Settings {
   keybind::Binding menu_key{0, "Home"};
   keybind::Binding effects_key{0, "Delete"};
   FxSettings fx;
+  DepthSettings depth;
 
   bool operator==(const Settings&) const = default;
 };

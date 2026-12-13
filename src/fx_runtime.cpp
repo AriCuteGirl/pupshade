@@ -322,10 +322,16 @@ bool FxEffect::create_textures(const std::vector<std::filesystem::path>& texture
       continue;
     }
     if (!info.semantic.empty()) {
-      // DEPTH (until M5) and anything unknown read as zero.
-      if (info.semantic != "DEPTH") warnings_ += "texture semantic " + info.semantic + " is not supported\n";
+      // DEPTH is the game's depth (zero until one is found); anything unknown reads as zero.
       texture->external = true;
-      texture->view = texture->srgb_view = chain_.blank_view;
+      if (info.semantic == "DEPTH") {
+        texture->view = texture->srgb_view = chain_.depth_view;
+        texture->format = VK_FORMAT_R32_SFLOAT;
+        texture->extent = chain_.extent;
+      } else {
+        warnings_ += "texture semantic " + info.semantic + " is not supported\n";
+        texture->view = texture->srgb_view = chain_.blank_view;
+      }
       textures_.push_back(std::move(texture));
       continue;
     }
@@ -1157,7 +1163,11 @@ std::unique_ptr<FxChain> FxChain::create(DeviceData& device, VkFormat swapchain_
       !chain->create_image(im.format, extent, usage, mutable_format, im.color, chain->color_memory_) ||
       !chain->create_image(VK_FORMAT_R8G8B8A8_UNORM, {1, 1},
                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false, chain->blank_,
-                           chain->blank_memory_)) {
+                           chain->blank_memory_) ||
+      !chain->create_image(
+          VK_FORMAT_R32_SFLOAT, extent,
+          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+          false, im.depth, chain->depth_memory_)) {
     return nullptr;
   }
   const DeviceDispatch& vk = device.vk;
@@ -1173,7 +1183,8 @@ std::unique_ptr<FxChain> FxChain::create(DeviceData& device, VkFormat swapchain_
     return true;
   };
   if (!make_view(im.back, im.format, im.back_view) || !make_view(im.color, im.format, im.color_view) ||
-      !make_view(chain->blank_, VK_FORMAT_R8G8B8A8_UNORM, im.blank_view)) {
+      !make_view(chain->blank_, VK_FORMAT_R8G8B8A8_UNORM, im.blank_view) ||
+      !make_view(im.depth, VK_FORMAT_R32_SFLOAT, im.depth_view)) {
     return nullptr;
   }
   if (mutable_format) {
@@ -1198,15 +1209,15 @@ FxChain::~FxChain() {
   pending_effects_.clear();
   const DeviceDispatch& vk = device_.vk;
   const VkDevice dev = device_.device;
-  std::unordered_set<VkImageView> views{images_.back_view, images_.back_srgb_view, images_.color_view,
-                                        images_.color_srgb_view, images_.blank_view};
+  std::unordered_set<VkImageView> views{images_.back_view,       images_.back_srgb_view, images_.color_view,
+                                        images_.color_srgb_view, images_.blank_view,     images_.depth_view};
   for (VkImageView view : views) {
     if (view != VK_NULL_HANDLE) vk.DestroyImageView(dev, view, nullptr);
   }
-  for (VkImage image : {images_.back, images_.color, blank_}) {
+  for (VkImage image : {images_.back, images_.color, blank_, images_.depth}) {
     if (image != VK_NULL_HANDLE) vk.DestroyImage(dev, image, nullptr);
   }
-  for (VkDeviceMemory memory : {back_memory_, color_memory_, blank_memory_}) {
+  for (VkDeviceMemory memory : {back_memory_, color_memory_, blank_memory_, depth_memory_}) {
     if (memory != VK_NULL_HANDLE) vk.FreeMemory(dev, memory, nullptr);
   }
 }
@@ -1303,19 +1314,28 @@ std::optional<std::vector<LoadedEffect>> FxChain::adopt() {
 void FxChain::record_input(VkCommandBuffer cmd, VkImage source) {
   const DeviceDispatch& vk = device_.vk;
   if (!initialized_) {
-    // The blank texture is zero forever; back and color are overwritten below.
-    const VkImageMemoryBarrier init =
+    // The blank texture is zero forever, depth until a depth buffer is found;
+    // back and color are overwritten below.
+    const VkImageMemoryBarrier init[] = {
         barrier(blank_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
-                VK_ACCESS_TRANSFER_WRITE_BIT);
+                VK_ACCESS_TRANSFER_WRITE_BIT),
+        barrier(images_.depth, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                VK_ACCESS_TRANSFER_WRITE_BIT),
+    };
     vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                          nullptr, 0, nullptr, 1, &init);
+                          nullptr, 0, nullptr, 2, init);
     const VkClearColorValue zero{};
     vk.CmdClearColorImage(cmd, blank_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &kColorRange);
-    const VkImageMemoryBarrier ready =
+    vk.CmdClearColorImage(cmd, images_.depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &kColorRange);
+    const VkImageMemoryBarrier ready[] = {
         barrier(blank_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, kShaderStages, 0, 0, nullptr, 0, nullptr, 1,
-                          &ready);
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+        barrier(images_.depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+    };
+    vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          kShaderStages | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
+                          nullptr, 2, ready);
   }
   // Previous frame: back/color were sampled, drawn into or copied. Wait for all of it.
   const VkImageLayout old_layout =
