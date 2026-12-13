@@ -67,6 +67,7 @@ Config Config::from_environment(const settings::Settings& base) {
     s.effects_key = base.effects_key;
   }
   if (flag_set("PUPSHADE_START_OFF")) s.effects = false;
+  if (flag_set("PUPSHADE_DEPTH")) s.depth.enabled = true;
   config.start_menu_open = flag_set("PUPSHADE_MENU_OPEN");
   if (const char* fx = std::getenv("PUPSHADE_FX"); fx != nullptr) {
     const std::string_view list(fx);

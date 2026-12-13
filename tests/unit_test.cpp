@@ -152,6 +152,9 @@ void test_settings_parse() {
   parsed = parse("[clarity]\nsharpness = 1\n[extra]\n", base);
   expect(parsed.error.empty() && parsed.unknown.size() == 2, "unknown keys reported, not fatal");
   expect(base.depth.reversed && !base.depth.upside_down, "depth defaults match ReShade.fxh");
+  expect(!base.depth.enabled, "depth tracking is opt-in");
+  expect(parse("[depth]\nenabled = true\n", base).settings.depth.enabled,
+         "depth tracking can be switched on");
   parsed =
       parse("[hud]\nboxes = [[0.9, 0.9, 0.1, 0.8], [0.5, 0.5, 0.5, 0.6], [2, -1, 0.5, 0.5], \"x\"]\n", base);
   expect(parsed.settings.hud.boxes.size() == 2 && !parsed.error.empty(),

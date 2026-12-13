@@ -50,7 +50,7 @@ test('menu open with effects off', smoke,
 fx_dir = meson.current_source_dir() / 'fx'
 test('ReShade FX effects run', smoke,
   args: [layer_name, manifest, here / 'fx', 'fx'],
-  env: base_env + {'PUPSHADE': '1', 'PUPSHADE_LOG_FILE': here / 'fx' / 'pupshade.log',
+  env: base_env + {'PUPSHADE': '1', 'PUPSHADE_DEPTH': '1', 'PUPSHADE_LOG_FILE': here / 'fx' / 'pupshade.log',
                    'PUPSHADE_FX': ':'.join([fx_dir / 'two_pass.fx', fx_dir / 'uniforms.fx', fx_dir / 'depth.fx',
                                             fx_dir / 'textured.fx', fx_dir / 'broken.fx'])},
   depends: layer, is_parallel: false, timeout: 60)

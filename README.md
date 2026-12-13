@@ -129,6 +129,11 @@ table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared.
 
 ### Depth
 
+Depth is **off by default**: watching every draw, and making the game's depth buffers
+copyable, can cost frames in some games. Turn on *Read the game's depth* in **Settings >
+Depth** (or launch with `PUPSHADE_DEPTH=1`) and restart the game. Even then the copy only
+happens on frames where an enabled shader reads depth.
+
 Shaders that use depth (depth of field, MXAO, fog, outlines) get the game's own depth
 buffer: PupShade watches the game draw, picks the full-size depth buffer with the most
 draws (like ReShade) and copies it before the game clears it. **Settings > Depth** shows

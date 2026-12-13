@@ -88,6 +88,10 @@
   targets). Native Linux games have no wheel (would need libXi). Verify in Dying Light.
 
 ## Gotchas
+- Depth is opt-in ([depth] enabled, PUPSHADE_DEPTH=1; read at vkCreateDevice) after the
+  owner saw lag in Dying Light even with effects off. Likely cost: TRANSFER_SRC on depth
+  images (can disable depth compression) and per-draw hooks. Copies now happen only when
+  Effect::sync_depth calls want_copy() (consumed in end_frame). Not yet confirmed as the cause.
 - X11 typing is keymap polling: xdotool `type` drops letters (press+release inside one
   frame). Real typing is fine; in tests hold each key (keydown, sleep, keyup).
 - Don't wait on all frame fences after this frame's fence was reset (deadlock): sync_depth

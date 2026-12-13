@@ -197,8 +197,8 @@ void Tracker::end_pass(VkCommandBuffer cmd) {
     FrameStats& stats = frame_[done.image];
     if (done.segment < stats.segments.size()) stats.segments[done.segment] += done.draws;
     stats.total += done.draws;
-    copy = done.image == selected_ && done.segment == best_segment_ && copy_.image != VK_NULL_HANDLE &&
-           done.layout_after != VK_IMAGE_LAYOUT_UNDEFINED;
+    copy = copying_ && done.image == selected_ && done.segment == best_segment_ &&
+           copy_.image != VK_NULL_HANDLE && done.layout_after != VK_IMAGE_LAYOUT_UNDEFINED;
   }
   if (copy) record_copy(cmd, done.image, done.layout_after);
 }
@@ -263,6 +263,9 @@ void Tracker::record_copy(VkCommandBuffer cmd, VkImage source, VkImageLayout lay
 
 void Tracker::end_frame(VkQueue queue, uint32_t family, VkExtent2D swapchain) {
   std::unique_lock lock(mutex_);
+  // Whoever wants depth asks again during this present; the next frame copies only then.
+  const bool wanted = wanted_.exchange(false, std::memory_order_relaxed);
+  copying_ = wanted;
   VkImage best = VK_NULL_HANDLE;
   uint32_t best_total = 0;
   for (const auto& [image, stats] : frame_) {
@@ -286,8 +289,8 @@ void Tracker::end_frame(VkQueue queue, uint32_t family, VkExtent2D swapchain) {
                  static_cast<int>(info.format), best_total);
     }
     selected_ = best;
-    if (copy_.format != info.format || copy_.extent.width != info.extent.width ||
-        copy_.extent.height != info.extent.height) {
+    if (wanted && (copy_.format != info.format || copy_.extent.width != info.extent.width ||
+                   copy_.extent.height != info.extent.height)) {
       lock.unlock();  // make_copy waits on the GPU
       if (!make_copy(queue, family, info.format, info.extent)) {
         std::lock_guard relock(mutex_);

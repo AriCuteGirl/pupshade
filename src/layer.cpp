@@ -227,9 +227,14 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device,
   if (data->set_loader_data == nullptr) {
     log::warn("loader did not provide vkSetDeviceLoaderData; effects disabled on this device");
   }
-  // Depth tracking watches the game's own commands: only where PupShade is on.
+  // Depth tracking watches the game's own commands: only where PupShade is on,
+  // and only if the player asked for it (it costs frames in some games).
   if (Runtime::get().active() && data->set_loader_data != nullptr) {
-    data->depth = std::make_unique<depth::Tracker>(*data);
+    if (Runtime::get().depth_settings().enabled) {
+      data->depth = std::make_unique<depth::Tracker>(*data);
+    } else {
+      log::info("depth: off (Settings > Depth, or PUPSHADE_DEPTH=1)");
+    }
   }
   devices().add(dispatch_key(*device), std::move(data));
 

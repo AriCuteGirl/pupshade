@@ -51,6 +51,9 @@ struct DepthSettings {
   bool upside_down = false;  // depth is stored flipped vertically
   bool logarithmic = false;
   float far_plane = 1000.0f;  // for linearising: 1 to 100000
+  /// Track the game's depth at all. Off by default: watching every draw and making the
+  /// game's depth buffers copyable can cost frames. Read when the game starts.
+  bool enabled = false;
 
   bool operator==(const DepthSettings&) const = default;
 };

@@ -430,7 +430,9 @@ Parsed parse(std::string_view text, const Settings& base) {
     return true;
   });
   read_table(root, "depth", problems, parsed.unknown, [&](std::string_view key, const toml::node& value) {
-    if (key == "reversed") {
+    if (key == "enabled") {
+      read_bool(value, "enabled", s.depth.enabled, problems);
+    } else if (key == "reversed") {
       read_bool(value, "reversed", s.depth.reversed, problems);
     } else if (key == "upside_down") {
       read_bool(value, "upside_down", s.depth.upside_down, problems);
@@ -481,6 +483,7 @@ std::string serialize(const Settings& s, std::string_view game) {
       "vibrance = {:.3f}  # -1 to 1\n"
       "\n"
       "[depth]  # how this game stores depth, for shaders that use it\n"
+      "enabled = {}  # track depth at all (costs some speed; applies after a restart)\n"
       "reversed = {}\n"
       "upside_down = {}\n"
       "logarithmic = {}\n"
@@ -490,8 +493,8 @@ std::string serialize(const Settings& s, std::string_view game) {
       "menu = \"{}\"\n"
       "effects = \"{}\"\n"
       "{}",
-      game, s.effects, s.clarity, s.sharpen, s.vibrance, s.depth.reversed, s.depth.upside_down,
-      s.depth.logarithmic, s.depth.far_plane, keybind::to_string(s.menu_key),
+      game, s.effects, s.clarity, s.sharpen, s.vibrance, s.depth.enabled, s.depth.reversed,
+      s.depth.upside_down, s.depth.logarithmic, s.depth.far_plane, keybind::to_string(s.menu_key),
       keybind::to_string(s.effects_key),
       write_hud(s.hud) + (s.fx == FxSettings{} ? "" : "\n" + write_fx(s.fx)));
 }

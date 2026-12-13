@@ -634,6 +634,7 @@ bool Effect::sync_depth() {
   const bool wanted = std::any_of(chain_->effects().begin(), chain_->effects().end(),
                                   [](const fx::LoadedEffect& e) { return e.effect->uses_depth(); });
   if (!wanted) return false;
+  device_.depth->want_copy();
   const depth::Snapshot snapshot = device_.depth->snapshot();
   if (depth_input_->needs_rebind(snapshot)) {
     // Rare (the game picked another depth buffer): no frame may still read the old copy.

@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string_view>
@@ -74,6 +75,9 @@ class Tracker {
   /// Picks the depth buffer for the next frame. `queue` (of `family`) is used
   /// once to prepare a new copy image.
   void end_frame(VkQueue queue, uint32_t family, VkExtent2D swapchain);
+  /// Asks for a depth copy during the next frame. Effects call it every frame they
+  /// read depth; end_frame clears it, so with nothing asking the game pays no copy.
+  void want_copy() { wanted_.store(true, std::memory_order_relaxed); }
   Snapshot snapshot() const;
 
  private:
@@ -113,6 +117,8 @@ class Tracker {
 
   DeviceData& device_;
   mutable std::mutex mutex_;
+  std::atomic<bool> wanted_{false};
+  bool copying_ = false;  // this frame records copies (wanted_ at its start); under mutex_
   std::unordered_map<VkImage, ImageInfo> images_;
   std::unordered_map<VkImageView, VkImage> views_;
   std::unordered_map<VkRenderPass, PassInfo> passes_;

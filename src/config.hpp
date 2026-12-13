@@ -16,6 +16,7 @@ struct Config {
   ///   PUPSHADE_SHARPEN (0..1), PUPSHADE_VIBRANCE (-1..1),
   ///   PUPSHADE_MENU_KEY and PUPSHADE_TOGGLE_KEY (key names such as Home or Ctrl+F10),
   ///   PUPSHADE_START_OFF=1 (effects start off),
+  ///   PUPSHADE_DEPTH=1 (track the game's depth, as [depth] enabled = true),
   ///   PUPSHADE_FX=/path/a.fx:/path/b.fx (this effect chain, every technique on).
   settings::Settings settings;
   /// PUPSHADE_MENU_OPEN=1 starts with the menu open (handy for screenshots and tests).

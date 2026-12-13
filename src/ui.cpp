@@ -2340,13 +2340,20 @@ void depth_card(const Theme& theme, MenuModel& model) {
   const float left = ImGui::GetCursorPosX();
   text_colored(theme, theme.text, model.semibold, theme.font_body, "Depth");
   ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + card.inner_width());
+  const bool restart = model.depth.enabled != model.depth_available;
   const std::string status =
-      !model.depth_available ? "Depth isn't tracked in this game."
+      restart                  ? (model.depth.enabled ? "Restart the game to start reading its depth."
+                                                      : "Restart the game to stop reading its depth.")
+      : !model.depth_available ? "Off. Fog in Horror, Depth View and depth masks need it."
       : model.depth_width > 0
           ? std::format("Using the game's {} × {} depth buffer.", model.depth_width, model.depth_height)
           : "No depth buffer found yet. It shows up once the game draws 3D.";
   text_colored(theme, theme.text_muted, model.regular, theme.font_small, status);
   ImGui::Dummy({0, theme.px(theme.space_s)});
+  switch_row(theme, model, card, left, "Read the game's depth", "##depth_enabled", &model.depth.enabled);
+  text_colored(theme, theme.text_muted, model.regular, theme.font_small,
+               "Watches every draw, which can cost frames in some games. Takes effect after a restart.");
+  ImGui::Dummy({0, theme.px(theme.space_xs)});
   ImGui::BeginDisabled(!model.depth_available);
   switch_row(theme, model, card, left, "Reversed", "##depth_reversed", &model.depth.reversed);
   switch_row(theme, model, card, left, "Upside down", "##depth_upside_down", &model.depth.upside_down);
