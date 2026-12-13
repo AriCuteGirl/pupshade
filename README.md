@@ -120,6 +120,10 @@ geometry, so the PS1's wobbly polygons are out of reach. **Horror** turns any ga
 and dark, with fog that swallows the distance (needs depth), grain and a flickering light;
 **Depth View** shows the game's depth for checking Settings > Depth.
 
+The installer also adds ready-made presets (it never overwrites one you changed):
+**Dying Light Horror** is Horror tuned to stay playable, with readable shadows, fog past
+melee range and no flicker.
+
 Save the current list as a preset in the **Presets** tab. Presets are the same `[fx]`
 table in `~/.config/pupshade/presets/<name>.toml`, so they can be shared.
 

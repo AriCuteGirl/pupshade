@@ -653,6 +653,43 @@ void test_shader_maker_files() {
   fs::remove_all(dir);
 }
 
+/// Presets in presets/ ship with the install: each must load, name shaders that ship
+/// too, and set only uniforms those shaders have (a typo would silently do nothing).
+void test_bundled_presets() {
+  namespace fs = std::filesystem;
+  namespace st = pupshade::settings;
+  const fs::path root = PUPSHADE_SOURCE_DIR;
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator(root / "presets")) {
+    if (entry.path().extension() != ".toml") continue;
+    ++count;
+    std::ifstream in(entry.path());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const st::ParsedPreset preset = st::parse_preset(text);
+    if (!preset.error.empty()) std::fprintf(stderr, "%s: %s\n", entry.path().c_str(), preset.error.c_str());
+    expect(preset.error.empty() && preset.fx.chain && !preset.fx.chain->empty(), "bundled presets load");
+    for (const st::FxEntry& e : preset.fx.chain.value_or(std::vector<st::FxEntry>{})) {
+      const fs::path shader = root / "shaders" / e.file;
+      expect(fs::exists(shader), "bundled presets use bundled shaders");
+      std::ifstream source(shader);
+      const std::string code((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+      const auto result = pupshade::fx::compile_source(code, shader.string(), fx_options());
+      expect(result.effect.has_value(), "bundled preset shaders compile");
+      if (!result.effect) continue;
+      const auto values = preset.fx.values.find(e.file);
+      if (values == preset.fx.values.end()) continue;
+      for (const auto& [name, v] : values->second) {
+        const auto& uniforms = result.effect->module.uniforms;
+        const bool known =
+            std::any_of(uniforms.begin(), uniforms.end(), [&](const auto& u) { return u.name == name; });
+        if (!known) std::fprintf(stderr, "%s: no uniform %s\n", e.file.c_str(), name.c_str());
+        expect(known, "bundled preset values name real uniforms");
+      }
+    }
+  }
+  expect(count > 0, "there are bundled presets");
+}
+
 int main() {
   test_log_levels();
   test_base_name();
@@ -671,6 +708,7 @@ int main() {
   test_anticheat();
   test_shader_maker();
   test_shader_maker_files();
+  test_bundled_presets();
   if (failures == 0) std::puts("all unit tests passed");
   return failures == 0 ? 0 : 1;
 }

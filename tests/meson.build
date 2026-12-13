@@ -2,7 +2,8 @@
 # driver with VK_EXT_headless_surface (Mesa lavapipe works in CI).
 unit_test = executable('unit_test', 'unit_test.cpp', core_sources,
   include_directories: [include_directories('../src'), core_inc], link_with: reshadefx,
-  cpp_args: '-DPUPSHADE_TEST_FX_DIR="' + meson.current_source_dir() / 'fx' + '"')
+  cpp_args: ['-DPUPSHADE_TEST_FX_DIR="' + meson.current_source_dir() / 'fx' + '"',
+             '-DPUPSHADE_SOURCE_DIR="' + meson.project_source_root() + '"'])
 test('unit', unit_test)
 
 vulkan_dep = dependency('vulkan', required: false)

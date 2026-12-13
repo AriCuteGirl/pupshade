@@ -57,6 +57,19 @@ else
   echo "      Without it, some Proton games still see the mouse while the menu is open." >&2
 fi
 
+# Bundled presets go to the user's preset folder, but never over a file that is
+# already there: the player may have changed it.
+presets="${XDG_CONFIG_HOME:-$HOME/.config}/pupshade/presets"
+mkdir -p "$presets"
+for preset in "$root"/presets/*.toml; do
+  [[ -e "$preset" ]] || continue
+  target="$presets/$(basename "$preset")"
+  if [[ ! -e "$target" ]]; then
+    cp "$preset" "$target"
+    echo "added preset: $(basename "$preset" .toml)"
+  fi
+done
+
 cat <<MSG
 
 PupShade installed to $prefix.
