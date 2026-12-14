@@ -4,10 +4,10 @@ Post-processing, overlays and an in-game menu for Linux games, as a Vulkan layer
 Works with native Vulkan games and with DirectX 9 to 12 games running under Proton
 (through DXVK and VKD3D-Proton).
 
-> **Status: M5, depth and HUD boxes.** Runs ReShade `.fx` shaders, with the game's depth buffer,
-> plus the built-in *Clarity* (sharpening and vibrance; add it from **Add shaders**). Press **Home**
-> for the menu, **Delete** to toggle effects (a small note at the top says which way).
-> See [Roadmap](#roadmap).
+> **Status: M6, design polish.** Runs ReShade `.fx` shaders (optionally with the game's depth),
+> the built-in *Clarity*, presets, HUD boxes, split-screen compare, a GPU cost meter, menu
+> themes, an on-screen status/FPS pill, and a shader maker with blocks or nodes. Press **Home**
+> for the menu, **Delete** to toggle effects. See [Roadmap](#roadmap).
 
 ![PupShade menu over Dying Light: the Effects tab with Horror on](docs/screenshots/menu.jpg)
 
