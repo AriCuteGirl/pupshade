@@ -1,10 +1,17 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "fx_catalog.hpp"
+#include "gpu_timer.hpp"
 #include "imgui.h"
+#include "settings.hpp"
+#include "shader_maker.hpp"
 
 /// PupShade's menu: design tokens, custom widgets and the menu layout.
 /// Look: frosted dark glass, macOS-style title bar, soft pink accent, paws.
@@ -17,6 +24,7 @@ struct Theme {
 
   // Colour (straight alpha).
   ImVec4 glass{0.110f, 0.086f, 0.133f, 0.80f};      // window body
+  ImVec4 popup{0.135f, 0.106f, 0.160f, 0.985f};     // dropdowns: near opaque, text behind must not show
   ImVec4 glass_highlight{1.0f, 1.0f, 1.0f, 0.07f};  // top sheen
   ImVec4 card{1.0f, 1.0f, 1.0f, 0.045f};
   ImVec4 border{1.0f, 1.0f, 1.0f, 0.13f};
@@ -50,7 +58,11 @@ struct Theme {
   float space_m = 12.0f;
   float space_l = 16.0f;
   float title_bar_height = 38.0f;
-  float window_width = 400.0f;
+  float window_width = 680.0f;
+  float window_height = 600.0f;
+  float sidebar_width = 172.0f;
+  float row_height = 34.0f;
+  float icon_size = 18.0f;
 
   float px(float value) const { return value * scale; }
   ImU32 u32(const ImVec4& colour) const { return ImGui::ColorConvertFloat4ToU32(colour); }
@@ -59,13 +71,31 @@ struct Theme {
 /// Applies the theme to ImGui's style. Call after the context is created.
 void apply_style(const Theme& theme);
 
+/// The menu's colour themes, in the order the picker shows them.
+inline constexpr std::array<const char*, 4> kThemeNames{"pink", "midnight", "mint", "mono"};
+/// Sets every colour of `theme` for `name` (one of kThemeNames; anything else is pink).
+void set_palette(Theme& theme, std::string_view name);
+
 /// The two keys the menu can rebind.
 enum class Hotkey : uint8_t { None, Menu, Effects };
 
+/// Sidebar sections.
+enum class Tab : uint8_t { Effects, Create, Presets, Controls, Settings };
+
 /// Everything the menu shows or edits.
+/// The desktop's own arrow cursor, uploaded as a texture. Without one the
+/// menu draws its built-in pink arrow.
+struct CursorPicture {
+  ImTextureRef texture;
+  ImVec2 size;  // as drawn, in pixels
+  ImVec2 hot;   // the tip, from the top left, as drawn
+};
+
 struct MenuModel {
   ImFont* regular = nullptr;
   ImFont* semibold = nullptr;
+  /// Indexed by ImGuiMouseCursor; Arrow is the fallback for shapes not found.
+  std::array<std::optional<CursorPicture>, ImGuiMouseCursor_COUNT> cursors;
   std::string game;
   std::string engine;
   std::string version;
@@ -80,8 +110,90 @@ struct MenuModel {
   std::string controls_notice;      // why the last rebind was refused
   std::string settings_error;       // a problem reading or saving settings
 
+  // ReShade FX, read only.
+  bool fx_supported = true;                     // false on Vulkan 1.0 games
+  std::shared_ptr<const fx::Status> fx_status;  // loaded effects, errors, uniforms
+  std::vector<std::string> catalog;             // shader file names found on disk
+  std::vector<std::string> shader_dirs;         // where shaders are looked for
+  std::vector<std::string> presets;
+  std::string fx_notice;  // preset saved / failed...
+  /// GPU cost of the effects (read only; empty when the GPU can't measure it).
+  GpuTimings timings;
+  /// The game's depth buffer as the tracker sees it (read only).
+  bool depth_available = false;  // false: depth tracking is off for this game
+  int depth_width = 0;           // 0 until a depth buffer is found
+  int depth_height = 0;
+
+  // ReShade FX, edited in place. Set fx_changed when chain or values change.
+  std::vector<settings::FxEntry> chain;
+  settings::FxValues values;
+  std::string preset;
+  bool fx_changed = false;
+  std::optional<std::string> load_preset;  // requests for the owner
+  std::optional<std::string> save_preset;
+  bool rescan_requested = false;
+
+  // Shader maker (Create tab). The owner saves and reloads on the flags.
+  maker::Recipe recipe;                     // the shader being made; empty name: none open
+  std::vector<std::string> made;            // made shaders on disk, for Open
+  std::array<char, 41> maker_name{};        // the New shader name field
+  int maker_expanded = -1;                  // block row showing its settings
+  bool maker_structure_changed = false;     // blocks added, removed, moved or switched: recompile
+  bool maker_values_changed = false;        // only values moved: no recompile needed
+  std::optional<std::string> maker_create;  // requests for the owner
+  std::optional<std::string> maker_open;
+  bool maker_close = false;
+  std::string maker_confirm_delete;  // the list row asking "Delete?"
+  std::optional<std::string> maker_delete;
+  std::string maker_notice;
+  /// The full-screen node editor for `recipe` (a graph while it is open).
+  struct NodeCanvas {
+    enum class Drag : uint8_t { None, Pan, Node, Wire, WireBack };  // WireBack: from an empty input
+    bool open = false;
+    bool fit = false;       // centre the nodes on the next frame
+    ImVec2 pan{0, 0};       // screen position of the canvas origin
+    int64_t selected = -1;  // node id
+    Drag drag = Drag::None;
+    uint32_t node = 0;  // the dragged node, or the far end of a dragged wire
+    size_t port = 0;    // WireBack: the input the wire goes to
+    ImVec2 grab{0, 0};
+    bool moved = false;
+  } nodes;
+
+  // Menu state that lives across frames.
+  Tab tab = Tab::Effects;
+  int expanded = -1;  // chain row showing its settings
+  std::array<char, 64> search{};
+  std::array<char, 48> preset_name{};
+  bool typing = false;  // out: a text field has the keyboard
+
   // Edited in place by the menu.
   bool effects = true;
+  bool clarity = false;
+  /// How the game stores depth; the owner applies changes.
+  settings::DepthSettings depth;
+  /// Boxes effects skip; the owner applies changes.
+  settings::HudSettings hud;
+  /// Colour theme name (kThemeNames); the owner applies a change.
+  std::string theme = "pink";
+  settings::StatusShow status_show = settings::StatusShow::OnToggle;
+  settings::StatusPlace status_place = settings::StatusPlace::TopCenter;
+  bool show_fps = false;
+  /// Split-screen compare: the game's own picture left of the line.
+  bool compare = false;
+  float compare_split = 0.5f;
+  bool compare_dragging = false;
+  /// The full-screen box editor replaces the menu window while true.
+  bool hud_editing = false;
+  /// A box being drawn, moved or resized in the editor.
+  struct HudDrag {
+    enum class Mode : uint8_t { None, Move, Resize } mode = Mode::None;
+    int box = -1;
+    bool left = false;  // Resize: which edges follow the mouse
+    bool top = false;
+    ImVec2 start{};  // mouse at the start, 0..1
+    settings::HudBox original;
+  } hud_drag;
   float sharpen = 0.6f;
   float vibrance = 0.3f;
   bool close_requested = false;
@@ -91,6 +203,9 @@ struct MenuModel {
 
 /// Draws the menu window for this frame.
 void draw_menu(const Theme& theme, MenuModel& model);
+/// Draws a small pill at the top of the screen, faded by `alpha` (0 to 1).
+void draw_toast(const Theme& theme, const MenuModel& model, const std::string& text, const std::string& hint,
+                float alpha, settings::StatusPlace place, int fps);
 
 /// A paw print: one pad and four toes, centred on `center`, `size` wide.
 void draw_paw(ImDrawList* draw_list, ImVec2 center, float size, ImU32 colour);

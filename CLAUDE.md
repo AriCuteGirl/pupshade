@@ -23,7 +23,8 @@ Better-than-ReShade goals: Linux-first, Proton-aware, polished UI, creator-frien
 - Tests need a Vulkan loader + lavapipe (`mesa-vulkan-drivers`); validation used if installed.
 - Build needs `glslangValidator` (shaders are compiled to SPIR-V headers at build time).
 - Windows input helper: `meson setup build/helper-x86_64 helper --cross-file cross/mingw-x86_64.ini` (needs MinGW).
-- third_party/imgui (v1.93.1) and third_party/tomlplusplus (v3.5.1) are vendored unmodified; don't edit them, wrap them in src/.
+- third_party/imgui (v1.93.1), tomlplusplus (v3.5.1), reshadefx (ReShade v6.8.0, SPIR-V backend files only),
+  stb (stb_image v2.34, 2186693) and spirv-headers (7845730, ReShade's submodule pin) are vendored unmodified; don't edit them, wrap them in src/.
 - Settings: ~/.config/pupshade/games/<exe>.toml (saved by the menu), pupshade.toml (defaults); env overrides at start. Tests set XDG_CONFIG_HOME to a private dir.
 
 ## Plan

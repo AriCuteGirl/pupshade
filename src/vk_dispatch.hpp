@@ -61,7 +61,40 @@ namespace pupshade {
   X(DestroyFence)                    \
   X(WaitForFences)                   \
   X(ResetFences)                     \
-  X(ResetCommandBuffer)
+  X(ResetCommandBuffer)              \
+  X(CreateBuffer)                    \
+  X(DestroyBuffer)                   \
+  X(GetBufferMemoryRequirements)     \
+  X(BindBufferMemory)                \
+  X(MapMemory)                       \
+  X(UnmapMemory)                     \
+  X(CmdUpdateBuffer)                 \
+  X(CmdCopyBufferToImage)            \
+  X(CmdBlitImage)                    \
+  X(CmdClearColorImage)              \
+  X(CreateRenderPass2)               \
+  X(CreateRenderPass2KHR)            \
+  X(CmdBeginRenderPass2)             \
+  X(CmdBeginRenderPass2KHR)          \
+  X(CmdEndRenderPass2)               \
+  X(CmdEndRenderPass2KHR)            \
+  X(CmdBeginRendering)               \
+  X(CmdBeginRenderingKHR)            \
+  X(CmdEndRendering)                 \
+  X(CmdEndRenderingKHR)              \
+  X(CmdDrawIndexed)                  \
+  X(CreateQueryPool)                 \
+  X(DestroyQueryPool)                \
+  X(CmdResetQueryPool)               \
+  X(CmdWriteTimestamp)               \
+  X(GetQueryPoolResults)             \
+  X(CmdDrawIndirect)                 \
+  X(CmdDrawIndexedIndirect)          \
+  X(CmdDrawIndirectCount)            \
+  X(CmdDrawIndirectCountKHR)         \
+  X(CmdDrawIndexedIndirectCount)     \
+  X(CmdDrawIndexedIndirectCountKHR)  \
+  X(CmdClearDepthStencilImage)
 
 /// Function pointers of the next layer for one device. A pointer is null when
 /// the driver does not expose it (e.g. swapchain functions without

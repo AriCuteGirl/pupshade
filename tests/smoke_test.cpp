@@ -12,17 +12,25 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+// SPIR-V of src/shaders/fullscreen.vert, generated at build time.
+#include "fullscreen_vert.h"
+
 namespace {
+
+bool until_met = false;
 
 void check(VkResult result, const char* what) {
   if (result != VK_SUCCESS) {
@@ -62,7 +70,158 @@ std::string read_file(const std::string& path) {
 
 /// Creates an instance, a device and a headless swapchain, then presents
 /// `frames` frames that are only transitioned to PRESENT_SRC.
-void render_frames(int frames) {
+/// Renders `frames` frames; with `until`, keeps going (up to 20 s) until it returns true, then 3 more.
+/// A "game" depth pass: a 64x64 D32 depth buffer, cleared, then one
+/// depth-only triangle covering it, so PupShade's depth tracker has something
+/// to find (a depth buffer with draws, matching the swapchain size).
+class DepthScene {
+ public:
+  DepthScene(VkPhysicalDevice gpu, VkDevice device, VkExtent2D extent) : device_(device), extent_(extent) {
+    const VkImageCreateInfo image_info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                       .imageType = VK_IMAGE_TYPE_2D,
+                                       .format = VK_FORMAT_D32_SFLOAT,
+                                       .extent = {extent.width, extent.height, 1},
+                                       .mipLevels = 1,
+                                       .arrayLayers = 1,
+                                       .samples = VK_SAMPLE_COUNT_1_BIT,
+                                       .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                       .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    check(vkCreateImage(device, &image_info, nullptr, &image_), "create depth image");
+    VkMemoryRequirements needs{};
+    vkGetImageMemoryRequirements(device, image_, &needs);
+    VkPhysicalDeviceMemoryProperties memory{};
+    vkGetPhysicalDeviceMemoryProperties(gpu, &memory);
+    uint32_t type = 0;
+    while (type < memory.memoryTypeCount && !(needs.memoryTypeBits & (1u << type))) ++type;
+    const VkMemoryAllocateInfo alloc{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                     .allocationSize = needs.size,
+                                     .memoryTypeIndex = type};
+    check(vkAllocateMemory(device, &alloc, nullptr, &memory_), "allocate depth memory");
+    check(vkBindImageMemory(device, image_, memory_, 0), "bind depth memory");
+    const VkImageViewCreateInfo view_info{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                          .image = image_,
+                                          .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                          .format = VK_FORMAT_D32_SFLOAT,
+                                          .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
+    check(vkCreateImageView(device, &view_info, nullptr, &view_), "create depth view");
+
+    const VkAttachmentDescription attachment{.format = VK_FORMAT_D32_SFLOAT,
+                                             .samples = VK_SAMPLE_COUNT_1_BIT,
+                                             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                             .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                                             .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                             .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                             .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkSubpassDescription subpass{.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                       .pDepthStencilAttachment = &ref};
+    const VkRenderPassCreateInfo pass_info{.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+                                           .attachmentCount = 1,
+                                           .pAttachments = &attachment,
+                                           .subpassCount = 1,
+                                           .pSubpasses = &subpass};
+    check(vkCreateRenderPass(device, &pass_info, nullptr, &pass_), "create depth pass");
+    const VkFramebufferCreateInfo fb_info{.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+                                          .renderPass = pass_,
+                                          .attachmentCount = 1,
+                                          .pAttachments = &view_,
+                                          .width = extent.width,
+                                          .height = extent.height,
+                                          .layers = 1};
+    check(vkCreateFramebuffer(device, &fb_info, nullptr, &framebuffer_), "create depth framebuffer");
+
+    const VkPipelineLayoutCreateInfo layout_info{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    check(vkCreatePipelineLayout(device, &layout_info, nullptr, &layout_), "create pipeline layout");
+    const VkShaderModuleCreateInfo module_info{.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                               .codeSize = sizeof(kFullscreenVert),
+                                               .pCode = kFullscreenVert};
+    VkShaderModule vertex = VK_NULL_HANDLE;
+    check(vkCreateShaderModule(device, &module_info, nullptr, &vertex), "create vertex shader");
+    const VkPipelineShaderStageCreateInfo stage{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                                                .module = vertex,
+                                                .pName = "main"};
+    const VkPipelineVertexInputStateCreateInfo vertex_input{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    const VkPipelineInputAssemblyStateCreateInfo assembly{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    const VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, extent};
+    const VkPipelineViewportStateCreateInfo viewport_state{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .pViewports = &viewport,
+        .scissorCount = 1,
+        .pScissors = &scissor};
+    const VkPipelineRasterizationStateCreateInfo raster{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .lineWidth = 1.0f};
+    const VkPipelineMultisampleStateCreateInfo multisample{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    const VkPipelineDepthStencilStateCreateInfo depth{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = VK_TRUE,
+        .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL};
+    const VkGraphicsPipelineCreateInfo pipeline_info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                                     .stageCount = 1,
+                                                     .pStages = &stage,
+                                                     .pVertexInputState = &vertex_input,
+                                                     .pInputAssemblyState = &assembly,
+                                                     .pViewportState = &viewport_state,
+                                                     .pRasterizationState = &raster,
+                                                     .pMultisampleState = &multisample,
+                                                     .pDepthStencilState = &depth,
+                                                     .layout = layout_,
+                                                     .renderPass = pass_};
+    const VkResult result =
+        vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline_);
+    vkDestroyShaderModule(device, vertex, nullptr);
+    check(result, "create depth pipeline");
+  }
+  ~DepthScene() {
+    vkDestroyPipeline(device_, pipeline_, nullptr);
+    vkDestroyPipelineLayout(device_, layout_, nullptr);
+    vkDestroyFramebuffer(device_, framebuffer_, nullptr);
+    vkDestroyRenderPass(device_, pass_, nullptr);
+    vkDestroyImageView(device_, view_, nullptr);
+    vkDestroyImage(device_, image_, nullptr);
+    vkFreeMemory(device_, memory_, nullptr);
+  }
+
+  void record(VkCommandBuffer cmd) const {
+    const VkClearValue clear{.depthStencil = {1.0f, 0}};
+    const VkRenderPassBeginInfo begin{.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                                      .renderPass = pass_,
+                                      .framebuffer = framebuffer_,
+                                      .renderArea = {{0, 0}, extent_},
+                                      .clearValueCount = 1,
+                                      .pClearValues = &clear};
+    vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cmd);
+  }
+
+ private:
+  VkDevice device_;
+  VkExtent2D extent_;
+  VkImage image_ = VK_NULL_HANDLE;
+  VkDeviceMemory memory_ = VK_NULL_HANDLE;
+  VkImageView view_ = VK_NULL_HANDLE;
+  VkRenderPass pass_ = VK_NULL_HANDLE;
+  VkFramebuffer framebuffer_ = VK_NULL_HANDLE;
+  VkPipelineLayout layout_ = VK_NULL_HANDLE;
+  VkPipeline pipeline_ = VK_NULL_HANDLE;
+};
+
+void render_frames(int frames, const std::function<bool()>& until = nullptr, bool draw_depth = false) {
   const bool validate = has_layer("VK_LAYER_KHRONOS_validation");
   std::vector<const char*> layers;
   std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME,
@@ -165,6 +324,8 @@ void render_frames(int frames) {
       .clipped = VK_TRUE};
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
   check(vkCreateSwapchainKHR(device, &swapchain_info, nullptr, &swapchain), "vkCreateSwapchainKHR");
+  std::unique_ptr<DepthScene> scene;
+  if (draw_depth) scene = std::make_unique<DepthScene>(gpu, device, swapchain_info.imageExtent);
 
   uint32_t image_count = 0;
   check(vkGetSwapchainImagesKHR(device, swapchain, &image_count, nullptr), "swapchain images");
@@ -190,7 +351,13 @@ void render_frames(int frames) {
   VkSemaphore rendered = VK_NULL_HANDLE;
   check(vkCreateSemaphore(device, &semaphore_info, nullptr, &rendered), "vkCreateSemaphore");
 
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
   for (int frame = 0; frame < frames; ++frame) {
+    if (until && frame == frames - 1 && !until() && std::chrono::steady_clock::now() < deadline) {
+      frames += 1;  // not there yet: one more frame
+    } else if (until && frame == frames - 1 && frames < 10000 && until()) {
+      until_met = true;
+    }
     uint32_t index = 0;
     check(vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, VK_NULL_HANDLE, acquired, &index), "acquire");
     check(vkWaitForFences(device, 1, &acquired, VK_TRUE, UINT64_MAX), "wait for acquire");
@@ -199,6 +366,7 @@ void render_frames(int frames) {
     const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     check(vkBeginCommandBuffer(cmd, &begin), "begin command buffer");
+    if (scene) scene->record(cmd);
     const VkImageMemoryBarrier to_present{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                                           .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                           .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -226,6 +394,7 @@ void render_frames(int frames) {
     check(vkQueueWaitIdle(queue), "vkQueueWaitIdle");
   }
 
+  scene.reset();
   vkDestroySemaphore(device, rendered, nullptr);
   vkDestroyFence(device, acquired, nullptr);
   vkDestroyCommandPool(device, pool, nullptr);
@@ -252,9 +421,11 @@ int main(int argc, char** argv) {
   const std::string layer_name = argv[1];
   const fs::path manifest = argv[2];
   const fs::path work_dir = argv[3];
-  // "active": effect only; "menu": effect plus the in-game menu; else dormant.
+  // "active": effect only; "menu": effect plus the in-game menu; "fx": ReShade FX
+  // effects from PUPSHADE_FX; else dormant.
   const bool expect_menu = std::strcmp(argv[4], "menu") == 0;
-  const bool expect_active = expect_menu || std::strcmp(argv[4], "active") == 0;
+  const bool expect_fx = std::strcmp(argv[4], "fx") == 0;
+  const bool expect_active = expect_menu || expect_fx || std::strcmp(argv[4], "active") == 0;
 
   bool listed = false;
   try {
@@ -266,7 +437,20 @@ int main(int argc, char** argv) {
       throw std::runtime_error("setenv XDG_DATA_HOME failed");
     }
     listed = has_layer(layer_name.c_str());
-    render_frames(3);
+    if (expect_fx) {
+      const fs::path log_path = work_dir / "pupshade.log";
+      // Also draws a depth pass: done once the effects read the game's depth.
+      render_frames(
+          3,
+          [&] {
+            const std::string log = read_file(log_path.string());
+            return log.find("fx chain ready") != std::string::npos &&
+                   log.find("depth: effects read") != std::string::npos;
+          },
+          true);
+    } else {
+      render_frames(3);
+    }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "FAIL: %s\n", e.what());
     return 1;
@@ -290,9 +474,19 @@ int main(int argc, char** argv) {
     expect(log.find("swapchain created 64x64") != std::string::npos, "layer sees swapchain creation");
     expect(log.find("first frame presented") != std::string::npos, "layer sees the first present");
     expect(log.find("effect ready: ") != std::string::npos, "effect pass is built and used");
-    expect(log.find("device destroyed after 3 presented frames") != std::string::npos, "layer counts frames");
+    if (!expect_fx) {
+      expect(log.find("device destroyed after 3 presented frames") != std::string::npos,
+             "layer counts frames");
+    }
     expect(log.find("[pupshade error]") == std::string::npos, "layer logs no errors");
     expect(expect_menu == (log.find("menu ready") != std::string::npos), "menu is built only when open");
+    if (expect_fx) {
+      expect(until_met, "fx chain finished loading");
+      expect(log.find("fx chain ready: 4 effects, 4 techniques, 1 failed") != std::string::npos,
+             "four test effects load, the broken one is reported");
+      expect(log.find("depth: using the game's 64x64 depth buffer") != std::string::npos,
+             "the depth tracker finds the test's depth buffer");
+    }
   } else {
     expect(!activated, "layer stays dormant");
   }

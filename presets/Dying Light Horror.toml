@@ -1,0 +1,20 @@
+# PupShade preset "Dying Light Horror"
+# Load it from the menu's Presets tab. Cold, drained and foggy, tuned to stay
+# playable: shadows keep their detail, the fog stays past melee range, and the
+# flicker is off so fights stay readable. Fog needs Settings > Depth to find depth.
+
+[fx]
+chain = [
+  { file = "PupShade/Horror.fx", technique = "", enabled = true },
+]
+
+[fx.values."PupShade/Horror.fx"]
+"Drain" = 0.55
+"Darkness" = 0.3
+"ShadowTint" = [0.2, 0.38, 0.4]
+"Fog" = 0.4
+"FogStart" = 0.06
+"Vignette" = 0.45
+"Grain" = 0.05
+"Fringe" = 0.75
+"Flicker" = 0

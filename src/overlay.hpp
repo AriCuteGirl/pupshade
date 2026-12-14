@@ -2,13 +2,18 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <memory>
+#include <optional>
+#include <vector>
 
 #include "ui.hpp"
 
 struct ImGuiContext;
 
 namespace pupshade {
+
+class Runtime;
 
 /// External dependency shared by the effect and menu render passes. The two
 /// passes use each other's framebuffers, which needs identical dependencies
@@ -57,8 +62,27 @@ class Overlay {
   VkRenderPass render_pass_ = VK_NULL_HANDLE;
   ImGuiContext* context_ = nullptr;
   bool backend_ready_ = false;
+  std::vector<std::unique_ptr<ImTextureData>> cursor_textures_;  // registered with ImGui while they live
   ui::Theme theme_;
   ui::MenuModel model_;
+  std::optional<ui::Tab> presets_listed_for_;  // refresh the preset list when the tab opens
+  /// When the menu was last drawn: a gap means it was closed, and the box editor starts over.
+  std::chrono::steady_clock::time_point last_build_{};
+
+  /// Uploads the desktop's cursor for the menu, if one is found.
+  void load_cursor();
+  /// Copies FX state into the model before drawing, and applies its edits after.
+  void fill_fx(Runtime& runtime);
+  void apply_fx(Runtime& runtime);
+  /// Shader maker requests: create, open, save (now or shortly), reload, close.
+  void apply_maker(Runtime& runtime);
+  void start_making(Runtime& runtime, maker::Recipe recipe);
+  void sync_maker_values();
+  void delete_made(Runtime& runtime, const std::string& name);
+  void save_made();
+  void list_made();
+  /// When the made shader's file should next be written (values settle first).
+  std::optional<std::chrono::steady_clock::time_point> maker_save_due_;
 };
 
 }  // namespace pupshade

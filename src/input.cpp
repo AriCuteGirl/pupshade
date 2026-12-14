@@ -116,8 +116,8 @@ std::unique_ptr<X11Input> X11Input::open(const keybind::Binding& menu_key,
   }
 
   // Navigation keys; the two hotkeys are filled in by set_binding below.
-  constexpr const char* kNavigation[] = {"Up",    "Down",   "Left", "Right",  "Return",
-                                         "space", "Escape", "Tab",  "Shift_L"};
+  constexpr const char* kNavigation[] = {"Up",    "Down",   "Left", "Right",   "Return",
+                                         "space", "Escape", "Tab",  "Shift_L", "BackSpace"};
   static_assert(std::size(kNavigation) + 2 == static_cast<size_t>(Key::Count));
   Keycodes keycodes{};
   for (size_t i = 0; i < std::size(kNavigation); ++i) keycodes[i + 2] = x11->code_of(kNavigation[i]);
@@ -202,6 +202,17 @@ InputState X11Input::poll(bool with_pointer) {
   // Hotkeys match only with exactly their modifiers: Ctrl+Home is not Home.
   const uint8_t mods = held_mods(keymap);
   for (size_t i = 0; i < hotkey_mods_.size(); ++i) state.keys[i] = state.keys[i] && mods == hotkey_mods_[i];
+  // Typed characters: keys that went down since the last poll, through the
+  // keyboard layout (level 1 with Shift). Polling at frame rate keeps up with typing.
+  const bool shift = (mods & keybind::kShift) != 0;
+  const bool chord = (mods & ~keybind::kShift) != 0;  // Ctrl+C and friends type nothing
+  for (unsigned code = 8; code < 256 && !chord; ++code) {
+    if (!is_down(keymap, code) || is_down(previous_keymap_, code)) continue;
+    const X11::KeySym keysym =
+        x11_->keycode_to_keysym(x11_->display, static_cast<unsigned char>(code), 0, shift ? 1 : 0);
+    if (keysym >= 0x20 && keysym <= 0x7e) state.text += static_cast<char>(keysym);
+  }
+  previous_keymap_ = keymap;
   if (!with_pointer || window_ == 0) {
     return state;
   }
@@ -216,6 +227,19 @@ InputState X11Input::poll(bool with_pointer) {
   if (x11_->query_pointer(x11_->display, window_, &root, &child, &root_x, &root_y, &x, &y, &mask) != 0 &&
       x11_->get_geometry(x11_->display, window_, &root, &pos_x, &pos_y, &width, &height, &border, &depth) !=
           0) {
+    // gamescope without -w/-h gives the game a 1280x720 X screen but lets it
+    // make a bigger window, then scales that window to the display. The X
+    // pointer stops at the screen edge, so the screen, not the window, is the
+    // span the pointer covers, and it maps onto the whole picture.
+    int root_pos_x = 0, root_pos_y = 0;
+    unsigned root_width = 0, root_height = 0, root_border = 0, root_depth = 0;
+    X11::Window root_root = 0;
+    if (x11_->get_geometry(x11_->display, root, &root_root, &root_pos_x, &root_pos_y, &root_width,
+                           &root_height, &root_border, &root_depth) != 0 &&
+        root_width > 0 && root_height > 0) {
+      width = std::min(width, root_width);
+      height = std::min(height, root_height);
+    }
     state.window_width = static_cast<float>(width);
     state.window_height = static_cast<float>(height);
     state.has_pointer = x >= 0 && y >= 0 && x < static_cast<int>(width) && y < static_cast<int>(height);

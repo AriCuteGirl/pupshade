@@ -30,6 +30,7 @@ shader_headers = []
 foreach shader : [
   ['src/shaders/fullscreen.vert', 'fullscreen_vert.h', 'kFullscreenVert'],
   ['src/shaders/clarity.frag', 'clarity_frag.h', 'kClarityFrag'],
+  ['src/shaders/depth.frag', 'depth_frag.h', 'kDepthFrag'],
 ]
   shader_headers += custom_target(
     shader[1],
@@ -41,19 +42,48 @@ endforeach
 
 # Pure logic, shared with the unit tests.
 core_sources = files(
+  'src/anticheat.cpp',
   'src/config.cpp',
+  'src/cursor_theme.cpp',
+  'src/fx_catalog.cpp',
+  'src/fx_compiler.cpp',
+  'src/fx_uniforms.cpp',
   'src/keybind.cpp',
   'src/log.cpp',
   'src/process.cpp',
   'src/settings.cpp',
+  'src/shader_maker.cpp',
 )
 # toml++ (MIT, vendored single header at v3.5.1) reads the settings files.
-core_inc = include_directories('third_party/tomlplusplus', is_system: true)
+# ReShadeFX (BSD-3, vendored from ReShade v6.8.0) compiles .fx effects to
+# SPIR-V; it needs spirv.hpp and GLSL.std.450.h from SPIRV-Headers (MIT).
+core_inc = include_directories('third_party/tomlplusplus', 'third_party/reshadefx',
+                               'third_party/spirv-headers', 'third_party/stb', is_system: true)
+reshadefx = static_library(
+  'reshadefx',
+  files(
+    'third_party/reshadefx/effect_codegen_spirv.cpp',
+    'third_party/reshadefx/effect_expression.cpp',
+    'third_party/reshadefx/effect_lexer.cpp',
+    'third_party/reshadefx/effect_parser_exp.cpp',
+    'third_party/reshadefx/effect_parser_stmt.cpp',
+    'third_party/reshadefx/effect_preprocessor.cpp',
+    'third_party/reshadefx/effect_symbol_table.cpp',
+  ),
+  include_directories: core_inc,
+  gnu_symbol_visibility: 'hidden',
+  pic: true,
+  override_options: ['warning_level=0', 'werror=false'],
+)
 
 layer_sources = core_sources + files(
+  'src/depth.cpp',
+  'src/depth_input.cpp',
+  'src/gpu_timer.cpp',
   'src/dispatch.cpp',
   'src/effect.cpp',
   'src/fonts.cpp',
+  'src/fx_runtime.cpp',
   'src/input.cpp',
   'src/helper_channel.cpp',
   'src/input_filter.cpp',
@@ -95,7 +125,7 @@ layer = shared_library(
     '-DPUPSHADE_FONT_DIR="' + meson.current_source_dir() / 'assets' / 'fonts' + '"',
   ] + imgui_args,
   include_directories: [imgui_inc, core_inc],
-  link_with: imgui,
+  link_with: [imgui, reshadefx],
   gnu_symbol_visibility: 'hidden',
   # Games run inside the Steam Linux Runtime container, whose libstdc++ may be
   # older or newer than ours. Linking the C++ runtime statically (and keeping
@@ -127,3 +157,7 @@ configure_file(
 )
 
 subdir('tests')
+
+# PupShade's own shaders (original, MIT): installed into the user shader folder,
+# where the menu's Add shaders list finds them under PupShade/.
+install_subdir('shaders/PupShade', install_dir: get_option('datadir') / 'pupshade' / 'shaders')

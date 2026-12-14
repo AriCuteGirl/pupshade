@@ -17,6 +17,13 @@ namespace pupshade::helper {
 /// once a second.
 bool input_blocked();
 
+/// Where a hidden wheel turn was seen.
+enum class WheelSource { Message = 1, RawInput = 2, DirectInput = 3 };
+
+/// Hands a wheel turn the game did not get to the menu (120 = one notch away
+/// from the user). Call only for input that was hidden because the menu is open.
+void add_wheel(WheelSource source, int delta);
+
 /// Appends a line to PUPSHADE_LOG_FILE (if set), prefixed like the layer's log.
 void log_line(const char* level, const char* format, ...);
 

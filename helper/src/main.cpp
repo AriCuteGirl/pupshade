@@ -21,7 +21,9 @@ namespace {
 
 HMODULE real_module = nullptr;
 volatile LONG state_ready = 0;
-const pupshade::HelperState* state = nullptr;
+pupshade::HelperState* state = nullptr;
+/// The first WheelSource that reported a wheel; only it counts after that.
+volatile LONG wheel_source = 0;
 DWORD next_attempt_ms = 0;
 CRITICAL_SECTION map_lock;
 
@@ -91,8 +93,9 @@ void try_map_state() {
   for (wchar_t* c = path + 8; *c != 0; ++c) {
     if (*c == L'/') *c = L'\\';
   }
-  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            nullptr, OPEN_EXISTING, 0, nullptr);
+  HANDLE file =
+      CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, 0, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
     // Normal until the layer's first frame; logged once in case it never appears.
     if (InterlockedExchange(&no_file, 1) == 0) {
@@ -101,13 +104,13 @@ void try_map_state() {
     return;
   }
   HANDLE mapping =
-      CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, sizeof(pupshade::HelperState), nullptr);
+      CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, sizeof(pupshade::HelperState), nullptr);
   CloseHandle(file);
   if (mapping == nullptr) return;
-  void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(pupshade::HelperState));
+  void* view = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(pupshade::HelperState));
   CloseHandle(mapping);
   if (view == nullptr) return;
-  const auto* mapped = static_cast<const pupshade::HelperState*>(view);
+  auto* mapped = static_cast<pupshade::HelperState*>(view);
   if (mapped->magic != pupshade::HelperState::kMagic || mapped->version != pupshade::HelperState::kVersion) {
     log_line("error", "state file has an unexpected format; is the layer the same version as the helper?");
     UnmapViewOfFile(view);
@@ -133,6 +136,21 @@ bool input_blocked() {
     if (state_ready == 0) return false;
   }
   return state->block_input != 0;
+}
+
+void add_wheel(WheelSource source, int delta) {
+  if (delta == 0 || state_ready == 0) return;
+  const LONG id = static_cast<LONG>(source);
+  // A game can read the same wheel turn as a message, raw input and DirectInput;
+  // counting only the first kind seen keeps one notch one notch.
+  const LONG first = InterlockedCompareExchange(&wheel_source, id, 0);
+  if (first != 0 && first != id) return;
+  if (first == 0) {
+    static const char* const kNames[] = {"", "window messages", "raw input", "DirectInput"};
+    log_line("info", "menu wheel: reading it from %s", kNames[id >= 1 && id <= 3 ? id : 0]);
+  }
+  static_assert(sizeof(LONG) == sizeof(state->wheel));
+  InterlockedExchangeAdd(reinterpret_cast<volatile LONG*>(&state->wheel), delta);
 }
 
 void log_line(const char* level, const char* format, ...) {
