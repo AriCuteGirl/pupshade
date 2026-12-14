@@ -201,9 +201,16 @@ you change something in the menu).
 | `PUPSHADE_TOGGLE_KEY=Delete` | Effects on/off key, same format |
 | `PUPSHADE_START_OFF=1` | Start with effects off until the toggle key is pressed |
 | `PUPSHADE_MENU_OPEN=1` | Start with the menu open |
-| `PUPSHADE_ALLOW_ANTICHEAT=1` | Run in a game that ships EasyAntiCheat or BattlEye (off by default) |
+| `PUPSHADE_DEPTH=1` | Read the game's depth, same as Settings > Depth (costs some speed) |
+| `PUPSHADE_ALLOW_ANTICHEAT=1` | Override the anti-cheat guard: run even in games that ship EasyAntiCheat or BattlEye. **Ban risk**, see below |
 | `PUPSHADE_INPUT_FILTER=0` | Don't hide input from Proton games while the menu is open |
 | `PUPSHADE_FX=/a/Vibrance.fx:/b/SMAA.fx` | Load these ReShade FX files, every technique on (preview; the menu replaces it) |
+
+> **About `PUPSHADE_ALLOW_ANTICHEAT=1`:** PupShade normally switches itself off when it finds
+> EasyAntiCheat or BattlEye in a game. This variable overrides that. Anti-cheat may see any
+> graphics layer as cheating, so playing online with it **can get your account banned**. Only
+> use it offline, or in games whose developers say post-processing tools are allowed, and never
+> add the input helper (dinput8.dll) to those games.
 
 In the menu: mouse, or arrow keys, Tab, Space and Enter. Esc or the menu key closes it.
 While it is open the menu takes the keyboard and mouse, so the game does not see
